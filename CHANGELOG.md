@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [5.1.2] — 2026-11-22
+
+Security maintenance release. The image is rebuilt from the unchanged Dockerfile, so that its `apk upgrade --available` picks up the Alpine 3.24 security builds of libxml2 and OpenSSL published since 5.1.1. No application or configuration change is intended.
+
+### Security
+
+- **libxml2 `2.13.9-r2` → `2.13.9-r3`, fixing CVE-2026-86144 (HIGH).** libxml2's XInclude processing did not pass on the parser flags (such as `XML_PARSE_NONET`). Alpine 3.24 backports the upstream fix in `2.13.9-r3` ([Alpine](https://security.alpinelinux.org/vuln/CVE-2026-86144), [OSV](https://osv.dev/vulnerability/ALPINE-CVE-2026-86144)). Because 5.1.1 still had the old build while a fixed one was available, its daily security scan failed from 2026-11-21. libxml2 comes from the upstream `nginx:1.31.9-alpine3.24` image, which still ships `2.13.9-r2`. In this image it is used only by nginx's optional xslt and njs dynamic modules and the `xsltproc` and `njs` tools, and the shipped configuration loads none of them.
+- **OpenSSL `3.5.9-r0` → `3.5.9-r1`** (`openssl`, `libssl3`, `libcrypto3`), with Alpine's fixes for the [2026-11-10 OpenSSL advisory](https://openssl-library.org/news/secadv/20261110.txt): CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496 (MEDIUM), and CVE-2026-88822 and CVE-2026-88823 (LOW). The upstream OpenSSL version is still 3.5.9.
+- **Residual findings are not resolved by this release.** The same five HIGH findings as in 5.1.1 remain: `py3-cryptography-47.0.0-r0` (CVE-2026-69247, CVE-2026-69249, GHSA-537c-gmf6-5ccf) and `py3-urllib3-2.7.0-r0` (CVE-2026-97687, CVE-2026-97689). So do the three MEDIUM and one LOW Python findings and the nginx.org CVE-2009-4487 (LOW). Alpine 3.24 still publishes no fixed build of either Python package, so the policy reports these HIGH findings as awaiting an Alpine build rather than failing on them. Their triage is unchanged: [docs/architecture.md → Known scanner findings](docs/architecture.md#known-scanner-findings-in-the-released-image).
+
+### nginx-server image
+
+- **No functional change.** nginx 1.31.9, Alpine 3.24, Certbot `5.6.0-r0` and Node.js 24.22.3 are unchanged, and so are the upstream base's `linux/amd64` and `linux/arm64` images. Of the image's 147 Alpine packages, only the four above differ from 5.1.1 on either architecture. The only other change inside the image is the version that `js/package.json` reports.
+
+### Internal
+
+- `js/package.json` and `js/package-lock.json` report `5.1.2`.
+
 ## [5.1.1] — 2026-11-18
 
 Maintenance release. The `nginx-server` image has no intended runtime change; it is rebuilt from the same Dockerfile and published so that the repository version and the Docker Hub tags stay aligned. The substantive changes are in the Cloudflare example and in the vulnerability monitoring.
