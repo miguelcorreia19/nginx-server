@@ -14,7 +14,7 @@
 //   first and the lineage is invisible no matter what archive/ and live/
 //   contain; install it last and that single rename is the commit.
 //
-// Verified against the pinned Certbot 5.6: with the renewal config moved aside,
+// Verified against Certbot 5.6 and 5.10: with the renewal config moved aside,
 // the lineage is not enumerated at any point between M1 and M6. Doing it the
 // other way round leaks — installing material while a *parseable* old config is
 // still in place makes Certbot enumerate the lineage early, under the old

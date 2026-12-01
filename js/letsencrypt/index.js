@@ -277,10 +277,11 @@ module.exports = async () => {
         continue;
       }
 
-      // Certbot 5.6 fails on a structurally unparseable renewal config yet
-      // still removes that config, leaving live/ and archive/ behind. Those are
-      // inert once the renewal config is gone — Certbot no longer enumerates
-      // them — so they are deliberately left alone rather than removed by hand.
+      // Certbot (5.6 and 5.10) fails on a structurally unparseable renewal
+      // config yet still removes that config, leaving live/ and archive/
+      // behind. Those are inert once the renewal config is gone — Certbot no
+      // longer enumerates them — so they are deliberately left alone rather
+      // than removed by hand.
       if (!fs.existsSync(renewalConfigPath(stem))) {
         cleanupPartial = true;
         warn(`Certificate ${stem} deletion reported failure, but its renewal config was removed — inert files may remain under /etc/letsencrypt/{live,archive}/${stem}`);
@@ -410,7 +411,7 @@ module.exports = async () => {
     }
 
     // Residue: certificate files under this cert-name with no renewal config to
-    // describe them. Verified against the pinned Certbot 5.6 — issuing here
+    // describe them. Verified against Certbot 5.6 and 5.10 — issuing here
     // completes the ACME exchange and only *then* fails to store the result
     // ("archive directory exists for <id>"), spending a certificate that cannot
     // be kept, and leaving behind a zero-byte renewal config Certbot itself
@@ -514,7 +515,7 @@ module.exports = async () => {
       certificates = refreshed;
     }
 
-    // Verified against the pinned Certbot 5.6: `certonly --cert-name <id>` on a
+    // Verified against Certbot 5.6 and 5.10: `certonly --cert-name <id>` on a
     // lineage whose renewal config cannot be read does not repair it. Certbot
     // cannot construct the existing lineage, so it takes the new-certificate
     // path, finds <id>.conf already occupying the name, and persists the result

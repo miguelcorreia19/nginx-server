@@ -215,18 +215,26 @@ describe('security report — nginx.org advisories', () => {
     expect(advisoryFixedVersion(advisories[4], '1.31.9')).toBe('');
   });
 
-  it('fails the policy on a major nginx advisory affecting the installed nginx', () => {
+  // Whether an nginx advisory fails depends on a fixed release existing for the
+  // installed nginx, not on its rating: "major", "minor" and an unknown label
+  // alike. "Old issue" and "Not sanitized" have no fix and do not fail.
+  it('fails the policy on every nginx advisory with a fixed release affecting the installed nginx, whatever its rating', () => {
     const result = evaluate({ report: report(), nginxAdvisories: advisories });
-    expect(result.violations.map((f) => f.id)).toEqual(['CVE-2027-1']);
-    expect(result.violations[0]).toMatchObject({ severity: 'HIGH', fixed: '1.31.10', evidence: 'vendor advisory (nginx.org)' });
+    expect(result.violations.map((f) => [f.id, f.severity, f.fixed])).toEqual([
+      ['CVE-2027-1', 'HIGH', '1.31.10'], ['CVE-2026-125283', 'LOW', '1.31.10'], ['CVE-2026-9', 'UNKNOWN', '1.31.10'],
+    ]);
+    expect(result.violations[0]).toMatchObject({ evidence: 'vendor advisory (nginx.org)' });
+    expect(result.findings.filter((f) => f.kind === 'nginx.org' && !f.violation).map((f) => f.id).sort())
+      .toEqual(['CVE-2009-1', 'CVE-2009-4487']);
   });
 
-  // nginx.org rates below "medium" with "low", "minor" or "none"; all three are
-  // ratings, so none of them is reported as UNKNOWN, and none fails the policy.
+  // nginx.org rated below "medium" with "low", "minor" or "none"; all three are
+  // ratings, so none of them is reported as UNKNOWN. The rating is shown, but
+  // no longer decides whether a fixable advisory fails.
   it('reports nginx "minor" and "none" advisories as LOW, keeping nginx\'s wording', () => {
     const findings = Object.fromEntries(evaluate({ report: report(), nginxAdvisories: advisories }).findings
       .filter((f) => f.kind === 'nginx.org').map((f) => [f.id, f]));
-    expect(findings['CVE-2026-125283']).toMatchObject({ severity: 'LOW', violation: false, title: 'Minor issue (nginx severity: minor)' });
+    expect(findings['CVE-2026-125283']).toMatchObject({ severity: 'LOW', violation: true, title: 'Minor issue (nginx severity: minor)' });
     expect(findings['CVE-2009-4487']).toMatchObject({ severity: 'LOW', violation: false, title: 'Not sanitized (nginx severity: none)' });
   });
 
@@ -287,11 +295,11 @@ describe('security report — the nginx.org advisory page as published', () => {
     expect(advisoryAffects(byId(unrated, 'CVE-2011-4963'), '1.0.0')).toBe(false); // nginx/Windows only
   });
 
-  it('finds nginx 1.31.9 affected by CVE-2026-132779, fixed in 1.31.10, and by the unfixed CVE-2009-4487', () => {
+  it('fails nginx 1.31.9 on the unrated CVE-2026-132779, fixed in 1.31.10, and reports the unfixed CVE-2009-4487', () => {
     const findings = nginxFindings(unrated, '1.31.9-r1');
     expect(findings.map((f) => [f.id, f.severity, f.fixed, f.violation])).toEqual([
       ['CVE-2009-4487', 'UNKNOWN', '', false],
-      ['CVE-2026-132779', 'UNKNOWN', '1.31.10', false],
+      ['CVE-2026-132779', 'UNKNOWN', '1.31.10', true],
     ]);
     expect(findings[1]).toMatchObject({
       installed: '1.31.9-r1',
@@ -308,9 +316,47 @@ describe('security report — the nginx.org advisory page as published', () => {
   });
 
   it('finds the fixed release 1.31.10 affected only by CVE-2009-4487, and older releases by more', () => {
-    expect(nginxFindings(unrated, '1.31.10-r1').map((f) => f.id)).toEqual(['CVE-2009-4487']);
+    expect(nginxFindings(unrated, '1.31.10-r1').map((f) => [f.id, f.violation])).toEqual([['CVE-2009-4487', false]]);
+    expect(evaluate({ report: report({ nginx: '1.31.10-r1' }), nginxAdvisories: unrated }).violations).toEqual([]);
     expect(nginxFindings(unrated, '1.31.8-r1').map((f) => f.id).sort())
       .toEqual(['CVE-2009-4487', 'CVE-2026-123634', 'CVE-2026-120993', 'CVE-2026-132779'].sort());
+  });
+
+  // "Vulnerable: 1.21.4-1.31.9" with "Not vulnerable: 1.31.10+, 1.30.8+": the
+  // range spans the 1.30 stable branch, whose own fix is 1.30.8.
+  it('applies the fix listed for the installed release\'s own branch, mainline or stable', () => {
+    const cve = byId(unrated, 'CVE-2026-132779');
+    const classify = (v) => [v, advisoryAffects(cve, v), advisoryAffects(cve, v) ? advisoryFixedVersion(cve, v) : ''];
+    expect(['1.31.9', '1.31.10', '1.31.11', '1.30.7', '1.30.8', '1.30.9', '1.28.0', '1.21.3'].map(classify)).toEqual([
+      ['1.31.9', true, '1.31.10'], // vulnerable mainline
+      ['1.31.10', false, ''], // patched mainline
+      ['1.31.11', false, ''],
+      ['1.30.7', true, '1.30.8'], // vulnerable stable, fixed on its own branch
+      ['1.30.8', false, ''], // patched stable, although inside the numeric range
+      ['1.30.9', false, ''],
+      ['1.28.0', true, '1.30.8'], // a branch with no fix of its own: the lowest newer fix
+      ['1.21.3', false, ''], // below the range
+    ]);
+    expect(nginxFindings(unrated, '1.30.8-r1').map((f) => f.id)).toEqual(['CVE-2009-4487']);
+    expect(nginxFindings(unrated, '1.30.7-r1').filter((f) => f.violation).map((f) => [f.id, f.fixed]))
+      .toEqual([['CVE-2026-132779', '1.30.8']]);
+  });
+
+  it('does not take a fix on one branch for a fix on another, and honours a release listed exactly', () => {
+    const [mainlineOnly, exception] = parseNginxAdvisories(advisoryPage([
+      advisoryItem('Mainline fix only', null, 'CVE-2027-100010', '1.31.11+', '1.21.4-1.31.10'),
+      advisoryItem('One exception', null, 'CVE-2027-100011', '1.26.0, 1.26.2+', '1.25.0-1.26.1'),
+    ]));
+    expect([advisoryAffects(mainlineOnly, '1.30.8'), advisoryFixedVersion(mainlineOnly, '1.30.8')]).toEqual([true, '1.31.11']);
+    expect([advisoryAffects(mainlineOnly, '1.32.0'), advisoryAffects(mainlineOnly, '1.31.11')]).toEqual([false, false]);
+    expect(['1.25.9', '1.26.0', '1.26.1', '1.26.2'].map((v) => advisoryAffects(exception, v))).toEqual([true, false, true, false]);
+  });
+
+  it('refuses an installed nginx version it cannot compare instead of guessing', () => {
+    for (const nginx of ['1.31.10_git20261201-r0', '1.31-r1', 'mainline']) {
+      expect(() => evaluate({ report: report({ nginx }), nginxAdvisories: unrated }))
+        .toThrow(/cannot compare the installed nginx version/);
+    }
   });
 
   it('reports every CVE of an advisory that lists several', () => {
@@ -332,6 +378,16 @@ describe('security report — the nginx.org advisory page as published', () => {
     const noNginx = report();
     noNginx.Results[0].Packages = noNginx.Results[0].Packages.filter((p) => p.Name !== 'nginx');
     expect(origin(noNginx)).toBe('added by nginx-server');
+  });
+
+  // A fresh build that leaves an nginx advisory behind marks the published
+  // image stale, as it does for a cleared HIGH finding.
+  it('asks for a rebuild when the fresh build clears an nginx advisory the published image fails on', () => {
+    const result = evaluate({ report: report({ nginx: '1.31.10-r1' }), published: report(), nginxAdvisories: unrated });
+    expect(result.violations).toEqual([]);
+    expect(result.comparison.publishedViolations).toBe(1);
+    expect(result.comparison.clearedByRebuild.map((f) => f.id)).toEqual(['CVE-2026-132779']);
+    expect(result.rebuildRequired).toBe(true);
   });
 
   // A rated "major" advisory still fails the policy exactly as before.
@@ -529,17 +585,44 @@ describe('security report — input validation and exit status', () => {
 
   const unratedPage = fs.readFileSync(path.join(__dirname, 'fixtures', 'nginx-advisories-unrated.html'), 'utf8');
 
-  it('exits 0 on the current advisory page, listing CVE-2026-132779 and warning about its fixed release', () => {
+  it('exits 1 for nginx 1.31.9 on the current, unrated advisory page, naming CVE-2026-132779', () => {
     const summary = path.join(dir, 'nginx.md');
     const res = run('--report', write('nginx.json', certbotImage()), '--expect-python-from', 'certbot',
       '--nginx-advisories', write('unrated.html', unratedPage), '--summary', summary);
+    expect(res.status).toBe(1);
+    const markdown = fs.readFileSync(summary, 'utf8');
+    expect(markdown).toMatch(/\*\*Policy: FAIL\*\* — 1 finding\(s\) violate the policy/);
+    expect(markdown).toMatch('#### Other nginx.org advisories affecting the installed nginx');
+    expect(markdown).toMatch(/\| \*\*FAIL\*\* \| \[CVE-2026-132779\]\([^)]+\) \| UNKNOWN \| nginx \| 1\.31\.9-r1 \| 1\.31\.10 \|/);
+    expect(markdown).toMatch('Python dependencies: all 2 distributions installed by Alpine packages were analysed.');
+    expect(res.stdout).toMatch(/^::error title=UNKNOWN CVE-2026-132779 \(linux\/amd64\)::nginx 1\.31\.9-r1: move the base image to nginx 1\.31\.10 or later\. Excessive CPU usage in TLS 1\.3 with ssl_early_data \(not rated by nginx\.org\)$/m);
+  });
+
+  it('exits 0 for nginx 1.31.10 on the same page, still reporting the unfixed CVE-2009-4487', () => {
+    const summary = path.join(dir, 'nginx-fixed.md');
+    const res = run('--report', write('nginx-fixed.json', certbotImage({ nginx: '1.31.10-r1' })), '--expect-python-from', 'certbot',
+      '--nginx-advisories', write('unrated2.html', unratedPage), '--summary', summary);
     expect(res.status).toBe(0);
     const markdown = fs.readFileSync(summary, 'utf8');
     expect(markdown).toMatch(/\*\*Policy: pass\*\*/);
-    expect(markdown).toMatch('#### Other nginx.org advisories affecting the installed nginx');
-    expect(markdown).toMatch(/\| report \| \[CVE-2026-132779\]\([^)]+\) \| UNKNOWN \| nginx \| 1\.31\.9-r1 \| 1\.31\.10 \|/);
-    expect(markdown).toMatch('Python dependencies: all 2 distributions installed by Alpine packages were analysed.');
-    expect(res.stdout).toMatch(/^::warning title=nginx advisories with a fixed release \(linux\/amd64\)::CVE-2026-132779 \(UNKNOWN\) nginx 1\.31\.9-r1: move the base image to nginx 1\.31\.10 or later$/m);
+    expect(markdown).not.toMatch('CVE-2026-132779');
+    expect(markdown).toMatch(/\| report \| \[CVE-2009-4487\]\([^)]+\) \| UNKNOWN \| nginx \| 1\.31\.10-r1 \| — \|/);
+    expect(res.stdout).toMatch(/^::warning title=nginx advisories without a fixed release \(linux\/amd64\)::CVE-2009-4487 \(UNKNOWN\) nginx 1\.31\.10-r1$/m);
+    expect(res.stdout).not.toMatch(/^::error/m);
+  });
+
+  // The Python and OS policies are unchanged next to the nginx one: a HIGH
+  // finding only Alpine can fix is still a warning, a fixed Alpine one a failure.
+  it('keeps the Python and OS package policies unchanged alongside the nginx advisories', () => {
+    const page = write('unrated3.html', unratedPage);
+    const pythonOnly = run('--report', write('py.json', certbotImage({ nginx: '1.31.10-r1', libVulns: [appliedCryptographyFinding('HIGH')] })),
+      '--expect-python-from', 'certbot', '--nginx-advisories', page);
+    expect(pythonOnly.status).toBe(0);
+    expect(pythonOnly.stdout).toMatch(/^::warning title=HIGH findings without an applicable fix \(linux\/amd64\)::CVE-2026-1 cryptography 47\.0\.0$/m);
+    const osFixed = run('--report', write('os.json', certbotImage({ nginx: '1.31.10-r1', osVulns: [vuln('CVE-2026-86138', 'libxml2', 'HIGH', '2.13.9-r3', '2.13.9-r4')] })),
+      '--expect-python-from', 'certbot', '--nginx-advisories', page);
+    expect(osFixed.status).toBe(1);
+    expect(osFixed.stdout).toMatch(/^::error title=HIGH CVE-2026-86138 \(linux\/amd64\)::libxml2 2\.13\.9-r3: Alpine ships 2\.13\.9-r4/m);
   });
 
   it('exits 2, never 0, on an empty, error, truncated or partly unparseable advisory page', () => {
@@ -548,6 +631,7 @@ describe('security report — input validation and exit status', () => {
       'error.html': '<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>\n',
       'truncated.html': unratedPage.slice(0, unratedPage.indexOf('CVE-2009-4487')),
       'partial.html': unratedPage.replace('Vulnerable: all', 'Affected: all'),
+      'malformed-range.html': unratedPage.replace('Vulnerable: 1.21.4-1.31.9', 'Vulnerable: 1.21.4-1.31.x'),
     };
     for (const [name, page] of Object.entries(pages)) {
       const res = run('--report', write(`r-${name}.json`, report()), '--nginx-advisories', write(name, page));

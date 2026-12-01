@@ -30,11 +30,11 @@ exports.certbotBackupEnabled = certbotBackupEnabled = (value = process.env.CERTB
 // backup behaviour — so the sandbox validator can reuse the one parser rather
 // than growing a second reading of the same format.
 //
-// The image pins certbot=5.6.0-r0 (see Dockerfile), so there is exactly one
-// supported output format. Certbot 5.6 labels a certificate's domain list
-// "Identifiers:"; older releases called the same field "Domains:", which is
-// deliberately not accepted. Output this parser does not recognise fails loudly
-// rather than being guessed at.
+// The image pins one Certbot package (see Dockerfile), so there is exactly one
+// supported output format, unchanged from 5.6.0 to the pinned 5.10.0. Certbot
+// labels a certificate's domain list "Identifiers:" since 5.6; older releases
+// called the same field "Domains:", which is deliberately not accepted. Output
+// this parser does not recognise fails loudly rather than being guessed at.
 exports.parseCertbotCertificatesOutput = parseCertbotCertificatesOutput = (output) => {
   // Both callers get this text from a helper that resolves with *no value* when
   // a command exits 0 having written nothing to stdout (command() in
@@ -43,11 +43,12 @@ exports.parseCertbotCertificatesOutput = parseCertbotCertificatesOutput = (outpu
   // rather than as a string, and every scan below would fail on it with a raw
   // TypeError naming `.indexOf` — no use at all to whoever has to act on it.
   //
-  // Rejected rather than read as "no certificates": Certbot 5.6.0 says that in
-  // words, and every state reproduced against it either exits 0 with output or
-  // exits non-zero with none. Silence is outside that contract, so it is
-  // evidence of nothing — and this result decides which lineages get deleted or
-  // reissued, which is not a decision to make on an answer that never arrived.
+  // Rejected rather than read as "no certificates": Certbot (5.6.0 and 5.10.0)
+  // says that in words, and every state reproduced against it either exits 0
+  // with output or exits non-zero with none. Silence is outside that contract,
+  // so it is evidence of nothing — and this result decides which lineages get
+  // deleted or reissued, which is not a decision to make on an answer that
+  // never arrived.
   if (typeof output !== 'string' || output.trim() === '') {
     throw new Error(
       'Failed to parse "certbot certificates" output: the command reported success but produced no output ' +
@@ -180,7 +181,7 @@ exports.parseCerts = parseCerts = async () => {
 // on Certbot being healthy just to learn it has nothing to do.
 //
 // Local state is keyed on /etc/letsencrypt/renewal/*.conf because that is what
-// Certbot actually enumerates: verified against this image's Certbot 5.6.0,
+// Certbot actually enumerates: verified against Certbot 5.6.0 and 5.10.0,
 // a live/<id> or archive/<id> left behind *without* a renewal config is not
 // reported by `certbot certificates`, while a renewal config with no live or
 // archive still is Certbot's (and `certbot delete`'s) business. A successful
@@ -227,7 +228,7 @@ exports.hasManagedCertbotState = (overrides = {}) => {
 
 // The renewal configs Certbot enumerates lineages from, by filename stem
 // (`A.conf` -> `A`). The stem *is* the Certbot cert-name — verified against the
-// pinned Certbot 5.6.0, where `certbot delete --cert-name A` looks for
+// Certbot 5.6.0 and 5.10.0, where `certbot delete --cert-name A` looks for
 // /etc/letsencrypt/renewal/A.conf — which is what makes a stem directly usable
 // with deleteCert().
 //
@@ -325,8 +326,8 @@ exports.backupCertbotState = async (options = {}) => {
   // the protected branch below has always done. The glob spelling failed
   // instead — an unmatched `*` is passed through literally and `cp` cannot stat
   // it — but that state does not arise here: both callers reach a backup write
-  // only after a successful `certbot certificates`, and on the pinned Certbot
-  // 5.6.0 that call creates /etc/letsencrypt containing renewal-hooks/, so the
+  // only after a successful `certbot certificates`, and on Certbot 5.6.0 and
+  // 5.10.0 that call creates /etc/letsencrypt containing renewal-hooks/, so the
   // listing is never empty. Backing up nothing is also the harmless direction
   // for this feature (see the caller in index.js: skipping a write costs an
   // update, overwriting a good copy costs the recovery material).
@@ -383,10 +384,10 @@ exports.backupCertbotState = async (options = {}) => {
 // Every artifact one cert-name owns inside a backed-up Certbot tree.
 //
 // The first three are Certbot's own, and they are the complete set: verified
-// against the pinned Certbot 5.6.0, `certbot delete --cert-name X` removes
+// against Certbot 5.6.0 and 5.10.0, `certbot delete --cert-name X` removes
 // renewal/X.conf, live/X and archive/X and nothing else, and storage.py's
 // delete_files() does exactly that. The private key is only ever in archive/X —
-// constants.KEY_DIR ("keys") still exists in 5.6 but nothing reads it, and
+// constants.KEY_DIR ("keys") still exists in 5.10 but nothing reads it, and
 // client.py passes key_dir=None, so issuance writes the key straight into the
 // archive rather than into a separate key store.
 //

@@ -1,8 +1,8 @@
 # Runtime version contract — one explicit, tested stack rather than an
 # undefined range of nginx/Alpine/Certbot versions:
-#   nginx    1.31.9
+#   nginx    1.31.10
 #   Alpine   3.24
-#   certbot  5.6.0-r0
+#   certbot  5.10.0-r0
 #
 # What that does and does not promise. Two things move independently here. The
 # base reference is a mutable tag rather than a digest, so a rebuild may start
@@ -15,25 +15,25 @@
 # bit-for-bit reproducible — a rebuild is a new image to validate, not a copy of
 # the last one.
 #
-# certbot=5.6.0-r0 is the one exact pin that is load-bearing for the
+# certbot=5.10.0-r0 is the one exact pin that is load-bearing for the
 # application rather than for tidiness: js/letsencrypt/utils.js parses
-# `certbot certificates` output, and 5.6 labels a certificate's domain list
-# `Identifiers:`. Bumping it means validating that contract against the real
-# binary and the certificate test suite first.
+# `certbot certificates` output, and Certbot (since 5.6) labels a certificate's
+# domain list `Identifiers:`. Bumping it means validating that contract against
+# the real binary and the certificate test suite first.
 #
 # Full rationale: docs/architecture.md -> Runtime Versioning and Rebuilds.
 #
 # ---- Build stage: install Node dependencies --------------------------------
 # npm is only needed here; the binary is intentionally absent from the
 # runtime image below.
-FROM nginx:1.31.9-alpine3.24 AS node-builder
+FROM nginx:1.31.10-alpine3.24 AS node-builder
 
 RUN apk add --no-cache nodejs npm
 COPY js/package*.json /home/scripts/js/
 RUN cd /home/scripts/js && npm ci --omit=dev
 
 # ---- Runtime image ---------------------------------------------------------
-FROM nginx:1.31.9-alpine3.24
+FROM nginx:1.31.10-alpine3.24
 
 LABEL maintainer="Miguel Correia <miguelcorreia19@hotmail.com>"
 
@@ -54,15 +54,16 @@ ENV CUSTOM_NGINX_CONFIG_FILES_PATH=/home/nginx/configs
 # packages to the newest builds in this Alpine line, which is how a rebuild
 # collects base-image security fixes without changing the base reference — it
 # does this identically whether that reference is a tag or a digest. It cannot
-# move nginx off 1.31.9 — the base image records exact version constraints for
+# move nginx off 1.31.10 — the base image records exact version constraints for
 # nginx and its modules in /etc/apk/world, and this Alpine branch currently
 # carries no newer nginx either.
 #
 # - certbot: Let's Encrypt certificate management (also brings python3 as a dep).
-#            Pinned exactly: the startup parser targets 5.6's certificate
-#            output format, so an unnoticed Certbot bump is a startup risk,
-#            not just a dependency change. A pin that can no longer be
-#            resolved must fail the build rather than be loosened.
+#            Pinned exactly: the startup parser targets the certificate
+#            output format of this exact package, so an unnoticed Certbot
+#            bump is a startup risk, not just a dependency change. A pin that
+#            can no longer be resolved must fail the build rather than be
+#            loosened.
 # - openssl: self-signed cert generation in dev mode and certbot letsencrypt fallback
 # - nodejs: runs entrypoint.js and all mode-handler scripts
 # - inotify-tools: inotifywait used by reload.sh to watch config-file changes
@@ -78,7 +79,7 @@ ENV CUSTOM_NGINX_CONFIG_FILES_PATH=/home/nginx/configs
 #   python3   — pulled in transitively by certbot/fail2ban; no need to list explicitly
 RUN apk upgrade --no-cache --available \
     && apk add --no-cache \
-        certbot=5.6.0-r0 \
+        certbot=5.10.0-r0 \
         openssl \
         nodejs \
         inotify-tools \

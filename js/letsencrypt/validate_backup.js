@@ -16,9 +16,9 @@
 // /etc/letsencrypt wholesale, so its renewal configs still carry absolute
 // /etc/letsencrypt paths. Handing that config to `certbot certificates
 // --config-dir <sandbox>` makes Certbot read the *live* files and report on
-// them instead — verified against Certbot 5.6, where destroying live material
-// made an intact backup fail validation. Rewriting the sandbox copy's paths is
-// what makes the isolation real.
+// them instead — verified against Certbot 5.6 and 5.10, where destroying live
+// material made an intact backup fail validation. Rewriting the sandbox copy's
+// paths is what makes the isolation real.
 
 const fs = require("fs");
 const os = require("os");

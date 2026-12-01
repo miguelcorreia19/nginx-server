@@ -187,6 +187,8 @@ Let's Encrypt imposes certificate-issuance rate limits. To avoid hitting them wh
 
 Enable `CERTBOT_BACKUP=true` to persist Let's Encrypt state to `CERTBOT_BACKUP_PATH` (default `/home/letsencrypt`) — mount that path as a named volume. A replacement container with an empty `/etc/letsencrypt` then loads its certificates from that backup instead of requesting new ones, which keeps you within Let's Encrypt's rate limits across container replacements.
 
+**Known issue:** the restore installs each certificate, but not the ACME account it was issued under, so in a replacement container the first renewal that falls due fails (*You must agree in order to register with the ACME server*), and so does every later renewal run. Until this is fixed, copy the account back once after replacing the container: `docker exec <container> cp -a /home/letsencrypt/accounts /etc/letsencrypt/` (with the default `CERTBOT_BACKUP_PATH`).
+
 Restoring is per certificate and validated first. For each site configured as `letsencrypt`/`letsencrypt-staging`, its backup copy is checked in a temporary directory — nothing live is touched — and installed only if Certbot can read it there *and* it matches that site's certificate name, its configured domains, its environment (production or staging), and is unexpired. The installed result is checked again before the operation completes. Specifically:
 
 - only certificates for currently configured Let's Encrypt sites are considered — a leftover certificate in the backup is never installed, and neither is one whose site is now `http` or `custom`;

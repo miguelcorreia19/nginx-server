@@ -8,7 +8,7 @@ For user-facing usage, see the [README](../README.md) and the guides under [`doc
 
 `nginx-server` is an Alpine-based Docker image that wraps **nginx** with a small **Node.js configuration layer**. At container start, the Node layer reads a mounted `config.json`, validates it, generates the appropriate nginx server-block and SSL configuration for each site, validates the assembled config with `nginx -t`, and then hands off to nginx as the foreground process. Two background helpers run alongside nginx: a file watcher that reloads nginx on config changes, and (optionally) Fail2ban.
 
-The image targets one explicit, tested runtime stack rather than a floating base tag: **nginx 1.31.9** on **Alpine 3.24**, with **Certbot 5.6.0-r0**. That constrains the versions without making the build bit-for-bit reproducible — see [Runtime Versioning and Rebuilds](#runtime-versioning-and-rebuilds). The Certbot pin is the part that is load-bearing for the application rather than housekeeping — startup parses `certbot certificates` output, whose domain-list field is labelled `Identifiers:` in Certbot 5.6 (earlier releases printed `Domains:`). The parser targets that one supported format and fails loudly on output it does not recognise, rather than guessing across versions.
+The image targets one explicit, tested runtime stack rather than a floating base tag: **nginx 1.31.10** on **Alpine 3.24**, with **Certbot 5.10.0-r0**. That constrains the versions without making the build bit-for-bit reproducible — see [Runtime Versioning and Rebuilds](#runtime-versioning-and-rebuilds). The Certbot pin is the part that is load-bearing for the application rather than housekeeping — startup parses `certbot certificates` output, whose domain-list field is labelled `Identifiers:` since Certbot 5.6 (earlier releases printed `Domains:`). The parser targets that one supported format and fails loudly on output it does not recognise, rather than guessing across versions.
 
 The pieces:
 
@@ -86,15 +86,15 @@ Out of scope for this reset, deliberately: `/etc/nginx/conf/<id>.conf` mode frag
 
 ## Runtime Versioning and Rebuilds
 
-The image constrains its runtime stack to one tested line — **nginx 1.31.9** on **Alpine 3.24**, with **Certbot 5.6.0-r0** — without claiming bit-for-bit reproducibility. The distinction matters, because the two are easily conflated and this project deliberately chose only the first.
+The image constrains its runtime stack to one tested line — **nginx 1.31.10** on **Alpine 3.24**, with **Certbot 5.10.0-r0** — without claiming bit-for-bit reproducibility. The distinction matters, because the two are easily conflated and this project deliberately chose only the first.
 
 ### What is pinned, and what is not
 
 | Layer | How it is fixed | Can it move on a rebuild? |
 | --- | --- | --- |
-| nginx | the `nginx:1.31.9-alpine3.24` base tag; the base image also records `nginx=1.31.9-r1` and its modules in `/etc/apk/world` | Not off the 1.31.9 line — those world constraints hold it, and Alpine 3.24 currently carries no newer nginx either |
+| nginx | the `nginx:1.31.10-alpine3.24` base tag; the base image also records `nginx=1.31.10-r1` and its modules in `/etc/apk/world` | Not off the 1.31.10 line — those world constraints hold it, and Alpine 3.24 currently carries no newer nginx either |
 | Alpine | the `alpine3.24` half of the same tag | Stays on the 3.24 branch; the patch level within that branch can move |
-| Certbot | `certbot=5.6.0-r0` in the `apk add` line | No — exact pin, and the build fails rather than loosening if it stops resolving |
+| Certbot | `certbot=5.10.0-r0` in the `apk add` line | No — exact pin, and the build fails rather than loosening if it stops resolving |
 | Everything else — Node, OpenSSL, Fail2ban, inotify-tools, iptables, bash, python3 and the transitive `py3-*` packages, plus BusyBox and the rest of the base layer | installed by name, no version | Yes, to whatever Alpine 3.24 currently publishes |
 
 `apk upgrade --available` in the Dockerfile is what lifts the base image's own packages to the newest builds this Alpine line currently publishes. It is deliberately retained, and the clearest evidence for keeping it is a real remediation: at the time of writing the base image carried eight OpenSSL findings (one Critical, seven High, all against OpenSSL 3.5.7), and this one instruction moved the final image to OpenSSL 3.5.8 — clearing all eight with no repository change at all. `nginx -V` in the built image shows the result directly: *built with OpenSSL 3.5.7 … (running with OpenSSL 3.5.8)*.
@@ -105,7 +105,7 @@ That remediation is evidence for retaining `apk upgrade --available`, and for no
 
 Version movement between rebuilds comes from two mechanisms that are easy to conflate but that operate independently:
 
-1. **Base-image resolution.** `nginx:1.31.9-alpine3.24` is a tag, so a future build can resolve it to a different image digest than the last build did.
+1. **Base-image resolution.** `nginx:1.31.10-alpine3.24` is a tag, so a future build can resolve it to a different image digest than the last build did.
 2. **APK repository resolution.** `apk upgrade --available`, and every `apk add` that names a package without a version, consult the Alpine repositories *at build time*. What they install is whatever those repositories publish that day.
 
 The second does not depend on the first. Pinning `FROM` to a digest fixes the starting filesystem, but the `apk upgrade --no-cache --available` and `apk add` steps still reach `dl-cdn.alpinelinux.org` and still install what is current there. **A digest alone therefore would not make this build reproducible** — the packages would keep moving underneath it.
@@ -114,7 +114,7 @@ Genuine reproducibility would mean controlling more than the `FROM` reference: a
 
 ### The base image is referenced by tag on purpose
 
-`nginx:1.31.9-alpine3.24` is a **mutable tag, not a digest**, and the project chooses to leave it that way.
+`nginx:1.31.10-alpine3.24` is a **mutable tag, not a digest**, and the project chooses to leave it that way.
 
 What that choice decides is narrower than it first looks: only whether a rebuild starts from the image the tag pointed at last time, or from whatever the nginx maintainers have since published under the same name for this nginx/Alpine line. It decides nothing about package versions — that is mechanism 2 above, and it applies either way.
 
@@ -134,9 +134,9 @@ Some source comments record behaviour that was characterized against a specific 
 
 ### The Certbot pin is a compatibility constraint
 
-`certbot=5.6.0-r0` is the one exact package pin, and it exists for application compatibility rather than for reproducibility.
+`certbot=5.10.0-r0` is the one exact package pin, and it exists for application compatibility rather than for reproducibility.
 
-`js/letsencrypt/utils.js` parses `certbot certificates` output to discover lineages. Certbot 5.6 labels a certificate's domain list `Identifiers:`; older releases printed `Domains:`. The parser targets that one format and fails loudly on anything else, by design — an unrecognised format is a startup risk, not merely a dependency change.
+`js/letsencrypt/utils.js` parses `certbot certificates` output to discover lineages. Certbot labels a certificate's domain list `Identifiers:` since 5.6; older releases printed `Domains:`. The parser targets that one format and fails loudly on anything else, by design — an unrecognised format is a startup risk, not merely a dependency change.
 
 The pin must therefore not be bumped casually. Upgrading Certbot means, first:
 
@@ -146,6 +146,8 @@ The pin must therefore not be bumped casually. Upgrading Certbot means, first:
 4. updating the pin, the fixtures and these notes together.
 
 None of this says a newer Certbot is incompatible. It says its compatibility has **not been established**, and that establishing it is a prerequisite rather than an afterthought.
+
+**Certbot 5.10.0-r0 with `py3-acme` 5.6.0-r0.** On 2026-11-29 Alpine 3.24 replaced `certbot-5.6.0-r0` with `5.10.0-r0` (aports `fef81310`), so the old pin stopped resolving and the image moved to 5.10.0 in 5.1.3. That Alpine update did not move `py3-acme`, which stays at 5.6.0-r0 even though Certbot 5.10.0's own metadata asks for `acme>=5.10.0`. The pair was checked rather than assumed, on both architectures: every `acme` name Certbot 5.10.0 references exists in acme 5.6.0; Certbot's bundled test suite passes against it (1221 passed, 26 skipped); and against Pebble, the image issued, renewed, reissued on a domain change, deleted and restored certificates, and took over and renewed a lineage that 5.6.0 had issued. `certbot certificates` output, `certbot delete`, the lineage layout and the failure cases the source comments describe matched 5.6.0 line for line. Revisit when Alpine 3.24 updates `py3-acme`, or if Certbot starts enforcing its declared requirements.
 
 ## Security Model
 
@@ -172,7 +174,7 @@ These principles shape the optional features, most visibly Fail2ban (full detail
 
 ### Known scanner findings in the released image
 
-**Scope.** nginx-server 5.1.0 (`linux/amd64` `sha256:c172e227…`, `linux/arm64` `sha256:e59c024f…`), scanned on 2026-11-18 with the pinned Trivy 0.76.2 and the [security scan](security-scanning.md)'s settings, then triaged by hand. The 5.1.1 rebuild has the same packages at the same versions, and its pre-release scan reported exactly the same findings. The 5.1.2 rebuild updates only libxml2 and OpenSSL (`libssl3`/`libcrypto3` 3.5.9-r1), not the Python packages, and its pre-release scan reported the same findings as listed here. Both architectures report the same findings: no CRITICAL, five HIGH, three MEDIUM and one LOW from Trivy, plus one nginx.org advisory. Every Trivy finding is in a Python package Alpine 3.24 installs for Certbot (`certbot`, `py3-acme`, `py3-josepy` and `py3-openssl` pull them in transitively). Alpine's 3.24 security database records no fix for `py3-cryptography-47.0.0-r0` or `py3-urllib3-2.7.0-r0`, so rebuilding does not clear any of them.
+**Scope.** nginx-server 5.1.0 (`linux/amd64` `sha256:c172e227…`, `linux/arm64` `sha256:e59c024f…`), scanned on 2026-11-18 with the pinned Trivy 0.76.2 and the [security scan](security-scanning.md)'s settings, then triaged by hand. The 5.1.1 rebuild has the same packages at the same versions, and its pre-release scan reported exactly the same findings. The 5.1.2 rebuild updates only libxml2 and OpenSSL (`libssl3`/`libcrypto3` 3.5.9-r1), not the Python packages, and its pre-release scan reported the same findings as listed here. So does 5.1.3: its move to nginx 1.31.10 and Certbot 5.10.0-r0 leaves the Python package builds unchanged. Both architectures report the same findings: no CRITICAL, five HIGH, three MEDIUM and one LOW from Trivy, plus one nginx.org advisory. Every Trivy finding is in a Python package Alpine 3.24 installs for Certbot (`certbot`, `py3-acme`, `py3-josepy` and `py3-openssl` pull them in transitively). Alpine's 3.24 security database records no fix for `py3-cryptography-47.0.0-r0` or `py3-urllib3-2.7.0-r0`, so rebuilding does not clear any of them.
 
 | Finding | Severity | Package | Assessment |
 | --- | --- | --- | --- |
@@ -192,7 +194,7 @@ These principles shape the optional features, most visibly Fail2ban (full detail
 **Revisit when any of the following becomes true:**
 
 - Alpine 3.24 publishes fixed `py3-cryptography` or `py3-urllib3` builds — a rebuild alone then clears them.
-- The supported Alpine line or Certbot is intentionally upgraded (Alpine 3.25 was not yet released on 2026-11-18).
+- The supported Alpine line or Certbot is intentionally upgraded (Alpine 3.25 was not yet released on 2026-11-18). The move to Certbot 5.10.0-r0 in 5.1.3 was checked against this list: Alpine installs the same `py3-*` builds under it.
 - A deployment routes Certbot through an HTTPS proxy (CVE-2026-97687), or points it at an ACME server that is not trusted (CVE-2026-97689, CVE-2026-97688).
 - A scan reports new identifiers, or advisory information changes the affected APIs, severity or exploitability.
 

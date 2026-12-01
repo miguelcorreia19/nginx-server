@@ -198,8 +198,8 @@ describe('Dockerfile — required runtime packages are installed', () => {
 // The project supports one explicit runtime stack rather than an undefined
 // range of nginx/Alpine/Certbot versions. The Certbot pin in particular is
 // load-bearing: js/letsencrypt/utils.js parses `certbot certificates` output
-// and targets the 5.6 format, so an unnoticed Certbot bump is a startup risk,
-// not merely a dependency change.
+// and targets the pinned package's format, so an unnoticed Certbot bump is a
+// startup risk, not merely a dependency change.
 describe('Dockerfile — runtime version contract', () => {
   const PINNED_BASE = /^nginx:(\d+\.\d+\.\d+)-alpine(\d+\.\d+)$/;
 
@@ -224,7 +224,7 @@ describe('Dockerfile — runtime version contract', () => {
   });
 
   it('pins certbot to the exact Alpine package revision the parser targets', () => {
-    expect(runtimeNoComments).toMatch(/\bcertbot=5\.6\.0-r0\b/);
+    expect(runtimeNoComments).toMatch(/\bcertbot=5\.10\.0-r0\b/);
   });
 
   it('does not install certbot unpinned', () => {

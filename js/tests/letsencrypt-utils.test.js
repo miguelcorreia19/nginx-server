@@ -96,9 +96,9 @@ describe('parseCerts — discovery is pure', () => {
 //  Certificate block parsing — Certbot 5.6 output
 // ──────────────────────────────────────────────
 //
-// The image pins certbot=5.6.0-r0 (see Dockerfile), so there is exactly one
+// The image pins one Certbot package (see Dockerfile), so there is exactly one
 // supported `certbot certificates` output format and these exercise the real
-// parseCerts() against it.
+// parseCerts() against it. Certbot 5.10.0 prints it exactly as 5.6.0 did.
 //
 // They exist because the parser previously went untested against reality:
 // every handler test mocks parseCerts() and hands the handler a ready-made
@@ -150,6 +150,39 @@ describe('parseCerts — Certbot 5.6 "Identifiers:" output', () => {
       cert_domains: ['example.com', 'www.example.com'],
       status: 'valid',
       validity: 'mock-validity',
+    });
+  });
+});
+
+// Verbatim stdout of `certbot certificates` under the pinned Certbot 5.10.0 in
+// this image (a Pebble-issued ECDSA lineage whose domains were just changed).
+const CERTBOT_5_10_OUTPUT = `
+- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+Found the following certs:
+  Certificate Name: main
+    Serial Number: 25201bc7a85dfadc
+    Key Type: ECDSA
+    Identifiers: main.example.com www.main.example.com api.main.example.com
+    Expiry Date: 2026-12-01 01:31:25+00:00 (VALID: 0 hour(s))
+    Certificate Path: /etc/letsencrypt/live/main/fullchain.pem
+    Private Key Path: /etc/letsencrypt/live/main/privkey.pem
+- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+`;
+
+describe('parseCerts — Certbot 5.10.0 output', () => {
+  it('parses a listing transcribed from the pinned Certbot 5.10.0', async () => {
+    command.mockResolvedValueOnce(CERTBOT_5_10_OUTPUT);
+
+    const result = await parseCerts();
+
+    expect(result).toEqual({
+      main: {
+        cert_path: '/etc/letsencrypt/live/main/fullchain.pem',
+        cert_key_path: '/etc/letsencrypt/live/main/privkey.pem',
+        cert_domains: ['main.example.com', 'www.main.example.com', 'api.main.example.com'],
+        status: 'valid',
+        validity: 'mock-validity',
+      },
     });
   });
 });

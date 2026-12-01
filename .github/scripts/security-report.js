@@ -22,7 +22,8 @@ const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'];
 // for a label this table does not know. The title keeps nginx's own word.
 // Since 2026-11-25 nginx.org publishes no rating at all (nginx/nginx.org commit
 // b9f18f60, "Removed severity from security advisories"); an unrated advisory
-// is UNKNOWN as well, and says so in its title.
+// is UNKNOWN as well, and says so in its title. Whether an nginx advisory fails
+// the policy does not depend on its rating (see violatesPolicy).
 const NGINX_SEVERITY = { major: 'HIGH', medium: 'MEDIUM', low: 'LOW', minor: 'LOW', none: 'LOW' };
 const NGINX_ADVISORIES_URL = 'https://nginx.org/en/security_advisories.html';
 
@@ -218,6 +219,23 @@ function parseNginxAdvisories(html) {
   return advisories;
 }
 
+const branchOf = (version) => version.split('.').slice(0, 2).join('.');
+
+// nginx.org writes one vulnerable range across branches ("1.21.4-1.31.9") and
+// lists the fixed release of each branch separately ("1.31.10+, 1.30.8+"). A
+// release at or above the fix listed for its own branch, or one listed exactly,
+// is not vulnerable even inside the range; a fix on another branch says
+// nothing about it.
+function declaredNotVulnerable(advisory, version) {
+  return advisory.notVulnerable.some((token) => {
+    if (token === 'none') return false;
+    const release = token.replace(/\+$/, '');
+    return token.endsWith('+')
+      ? branchOf(release) === branchOf(version) && compareVersions(version, release) >= 0
+      : compareVersions(version, release) === 0;
+  });
+}
+
 function advisoryAffects(advisory, version) {
   return advisory.vulnerable.some((token) => {
     if (token === 'all') return true;
@@ -226,22 +244,26 @@ function advisoryAffects(advisory, version) {
     if (!m) throw new InputError(`nginx advisories: unrecognised version range "${token}" in "${advisory.title}"`);
     const [, low, high = low] = m;
     return compareVersions(version, low) >= 0 && compareVersions(version, high) <= 0;
-  });
+  }) && !declaredNotVulnerable(advisory, version);
 }
 
+// The fixed release to move to: the fix on the installed release's own
+// branch, otherwise the lowest newer fixed release on any branch.
 function advisoryFixedVersion(advisory, version) {
-  const branch = version.split('.').slice(0, 2).join('.');
   const newer = advisory.notVulnerable
     .map((t) => t.replace(/\+$/, ''))
     .filter((t) => /^\d+(\.\d+)*$/.test(t) && compareVersions(t, version) > 0)
     .sort(compareVersions);
-  return newer.find((t) => t.startsWith(`${branch}.`)) || newer[0] || '';
+  return newer.find((t) => branchOf(t) === branchOf(version)) || newer[0] || '';
 }
 
 function nginxFindings(report, advisories) {
   const pkg = osPackages(report).find((p) => p.Name === 'nginx');
   if (!pkg) throw new InputError('nginx advisories: the image has no "nginx" package to check');
   const version = pkg.Version.replace(/-r\d+$/, '');
+  if (!/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new InputError(`nginx advisories: cannot compare the installed nginx version "${pkg.Version}" with the advisory ranges`);
+  }
   return advisories.filter((a) => advisoryAffects(a, version)).flatMap((a) =>
     (a.ids.length ? a.ids : [a.title]).map((id) => ({
       id,
@@ -266,8 +288,12 @@ function remediation(f) {
   return { actionable: true, text: `update the dependency to ${f.fixed}` };
 }
 
-const violatesPolicy = (f) => f.severity === 'CRITICAL' || (f.severity === 'HIGH' && remediation(f).actionable);
+// An nginx.org advisory that applies to the installed nginx and names a fixed
+// release fails whatever its rating, since nginx.org no longer rates them.
+const violatesPolicy = (f) => f.severity === 'CRITICAL'
+  || ((f.severity === 'HIGH' || f.kind === 'nginx.org') && remediation(f).actionable);
 const isSevere = (f) => f.severity === 'CRITICAL' || f.severity === 'HIGH';
+const reportable = (f) => isSevere(f) || violatesPolicy(f);
 const keyOf = (f) => `${f.id}|${f.pkg}`;
 
 function bySeverity(a, b) {
@@ -294,18 +320,20 @@ function evaluate({ report, base = null, published = null, nginxAdvisories = nul
     comparison: null,
   };
   if (published) {
-    const publishedFindings = trivyFindings(published);
+    const publishedFindings = [...trivyFindings(published),
+      ...(nginxAdvisories ? nginxFindings(published, nginxAdvisories) : [])];
     const publishedKeys = new Set(publishedFindings.map(keyOf));
     result.comparison = {
-      clearedByRebuild: publishedFindings.filter((f) => isSevere(f) && !keys.has(keyOf(f))).sort(bySeverity),
-      newInRebuild: result.findings.filter((f) => isSevere(f) && !publishedKeys.has(keyOf(f))),
+      clearedByRebuild: publishedFindings.filter((f) => reportable(f) && !keys.has(keyOf(f))).sort(bySeverity),
+      newInRebuild: result.findings.filter((f) => reportable(f) && !publishedKeys.has(keyOf(f))),
       publishedViolations: publishedFindings.filter(violatesPolicy).length,
     };
   }
   result.violations = result.findings.filter((f) => f.violation);
-  // A fresh build that clears CRITICAL/HIGH findings of the published image
-  // means the published image is stale. This also catches an Alpine fix for an
-  // Alpine-installed language package, which the daily scan can only report.
+  // A fresh build that clears CRITICAL/HIGH findings or policy violations of
+  // the published image means the published image is stale. This also catches
+  // an Alpine fix for an Alpine-installed language package, which the daily
+  // scan can only report.
   result.rebuildRequired = Boolean(result.comparison && result.comparison.clearedByRebuild.length);
   result.failed = result.violations.length > 0 || result.rebuildRequired;
   return result;
@@ -341,12 +369,12 @@ function render(result, { title, arch, report, notes = [] }) {
     ...notes.map((n) => `\n${n}`),
     '',
     result.violations.length
-      ? `**Policy: FAIL** — ${result.violations.length} finding(s) violate the policy (any CRITICAL; HIGH with a fix this project can apply).`
+      ? `**Policy: FAIL** — ${result.violations.length} finding(s) violate the policy (any CRITICAL; HIGH with a fix this project can apply; an nginx.org advisory with a fixed release).`
       : result.rebuildRequired
         ? '**Policy: FAIL** — the rebuilt image is within policy, but the published image is stale.'
-        : '**Policy: pass** — no CRITICAL findings and no HIGH finding with a fix this project can apply.',
+        : '**Policy: pass** — no CRITICAL finding, no HIGH finding with a fix this project can apply, and no nginx.org advisory with a fixed release.',
     ...(result.rebuildRequired
-      ? ['', `**Rebuild needed** — rebuilding clears ${result.comparison.clearedByRebuild.length} CRITICAL/HIGH finding(s) of the published image; rebuild and release it.`]
+      ? ['', `**Rebuild needed** — rebuilding clears ${result.comparison.clearedByRebuild.length} CRITICAL/HIGH or policy-violating finding(s) of the published image; rebuild and release it.`]
       : []),
     '',
     countTable(result.findings),
@@ -362,7 +390,8 @@ function render(result, { title, arch, report, notes = [] }) {
   const nginx = result.findings.filter((f) => f.kind === 'nginx.org' && !isSevere(f));
   if (nginx.length) {
     lines.push('', '#### Other nginx.org advisories affecting the installed nginx', '',
-      'Listed here because nginx is not part of the Trivy report. An advisory nginx.org does not rate is UNKNOWN, which never fails the policy.',
+      'Listed here because nginx is not part of the Trivy report. One with a fixed release fails the policy whatever its rating; '
+        + 'one without a fix is reported for triage.',
       '', ...header, ...nginx.map((f) => findingRow(f, arch)));
   }
   if (result.baseOnly) {
@@ -374,8 +403,8 @@ function render(result, { title, arch, report, notes = [] }) {
     const list = (items) => (items.length ? items.map((f) => `${f.id} (${f.pkg} ${f.installed})`).join(', ') : 'none');
     lines.push('', '#### Fresh rebuild compared with the published image', '',
       `- Policy violations in the published image: ${result.comparison.publishedViolations}`,
-      `- CRITICAL/HIGH cleared by rebuilding: ${list(result.comparison.clearedByRebuild)}`,
-      `- CRITICAL/HIGH new in the rebuild: ${list(result.comparison.newInRebuild)}`);
+      `- CRITICAL/HIGH or policy-violating findings cleared by rebuilding: ${list(result.comparison.clearedByRebuild)}`,
+      `- CRITICAL/HIGH or policy-violating findings new in the rebuild: ${list(result.comparison.newInRebuild)}`);
   }
   lines.push('', 'Trivy\'s MEDIUM, LOW and UNKNOWN findings are listed in the job artifact.', '');
   return lines.join('\n');
@@ -397,11 +426,9 @@ function annotations(result, { arch }) {
   if (reported.length) {
     out.push(`::warning title=${escapeProperty(`HIGH findings without an applicable fix (linux/${arch})`)}::${escapeData(reported.map((f) => `${f.id} ${f.pkg} ${f.installed}`).join('; '))}`);
   }
-  // A fixed nginx release exists, but the advisory's rating (now usually none)
-  // keeps it within policy: still name it on the run page.
-  const nginxFixed = result.findings.filter((f) => f.kind === 'nginx.org' && f.fixed && !f.violation);
-  if (nginxFixed.length) {
-    out.push(`::warning title=${escapeProperty(`nginx advisories with a fixed release (linux/${arch})`)}::${escapeData(nginxFixed.map((f) => `${f.id} (${f.severity}) nginx ${f.installed}: ${f.remediation.text}`).join('; '))}`);
+  const nginxUnfixed = result.findings.filter((f) => f.kind === 'nginx.org' && !f.fixed && f.severity !== 'HIGH' && !f.violation);
+  if (nginxUnfixed.length) {
+    out.push(`::warning title=${escapeProperty(`nginx advisories without a fixed release (linux/${arch})`)}::${escapeData(nginxUnfixed.map((f) => `${f.id} (${f.severity}) nginx ${f.installed}`).join('; '))}`);
   }
   return out;
 }
