@@ -16,10 +16,13 @@
 const fs = require('fs');
 
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'];
-// nginx.org rates advisories major, medium, low, minor or none. "minor" and
+// nginx.org rated advisories major, medium, low, minor or none. "minor" and
 // "none" are ratings below medium, not missing ones, so they map to LOW, as
 // Trivy itself maps Ubuntu "negligible" and Debian "unimportant"; UNKNOWN stays
 // for a label this table does not know. The title keeps nginx's own word.
+// Since 2026-11-25 nginx.org publishes no rating at all (nginx/nginx.org commit
+// b9f18f60, "Removed severity from security advisories"); an unrated advisory
+// is UNKNOWN as well, and says so in its title.
 const NGINX_SEVERITY = { major: 'HIGH', medium: 'MEDIUM', low: 'LOW', minor: 'LOW', none: 'LOW' };
 const NGINX_ADVISORIES_URL = 'https://nginx.org/en/security_advisories.html';
 
@@ -127,30 +130,90 @@ function splitList(value) {
 }
 
 function decodeEntities(text) {
-  return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ')
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, (_, n) => String.fromCodePoint(n[0].toLowerCase() === 'x' ? parseInt(n.slice(1), 16) : Number(n)))
+    .replace(/&amp;/g, '&');
+}
+
+const pageText = (html) => decodeEntities(html.replace(/<[^>]+>/g, ' '));
+const CVE_ID = /CVE-\d{4}-\d+/g;
+const VERSION_RANGE = /^(\d+(?:\.\d+)*)(?:-(\d+(?:\.\d+)*))?$/;
+const WINDOWS_ONLY = /^nginx\/Windows\s+/i;
+const validVulnerable = (t) => t === 'all' || t === 'none' || VERSION_RANGE.test(t.replace(WINDOWS_ONLY, ''));
+const validNotVulnerable = (t) => t === 'none' || /^\d+(?:\.\d+)*\+?$/.test(t);
+
+// What a page that does not parse looks like, for the error message: the
+// annotation is the only part of a failed run that is readable without admin
+// rights, so it has to show what was actually fetched.
+function pageShape(html) {
+  const text = pageText(html);
+  return `${Buffer.byteLength(html)} bytes, ${(html.match(/<li\b/gi) || []).length} list items, `
+    + `${(text.match(/\bVulnerable:/g) || []).length} "Vulnerable:" lines, ${new Set(text.match(CVE_ID)).size} CVE ids`;
+}
+
+// nginx.org renders each advisory as one list item of <br>-separated lines
+// (xsls/security.xsls in nginx/nginx.org): the title, until 2026-11-25 a
+// "Severity:" line, the advisory and CVE links, "Not vulnerable:", "Vulnerable:"
+// and any patch links. A list item that mentions a vulnerability is an advisory
+// and must parse completely; anything missing or unrecognised fails the whole
+// page instead of dropping the entry.
+function parseAdvisory(body, index) {
+  const lines = body.split(/<br\s*\/?>/i)
+    .map((l) => decodeEntities(l.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const title = lines[0] || '';
+  const where = `entry ${index + 1} ("${title}")`;
+  const field = (name) => {
+    const found = lines.filter((l) => l.startsWith(`${name}:`));
+    if (found.length > 1) throw new InputError(`nginx advisories: ${where} has ${found.length} "${name}:" lines`);
+    return found.length ? found[0].slice(name.length + 1).trim() : null;
+  };
+  if (!title || /^(Severity|Not vulnerable|Vulnerable):/.test(title)) {
+    throw new InputError(`nginx advisories: entry ${index + 1} has no title`);
+  }
+  const severity = field('Severity');
+  if (severity === '') throw new InputError(`nginx advisories: ${where} has an empty "Severity:" line`);
+  const advisory = {
+    title,
+    severity: severity === null ? null : severity.toLowerCase(),
+    ids: [...new Set(lines.join(' ').match(CVE_ID) || [])],
+    vulnerable: splitList(field('Vulnerable') || ''),
+    notVulnerable: splitList(field('Not vulnerable') || ''),
+  };
+  for (const [name, tokens, valid] of [
+    ['Vulnerable', advisory.vulnerable, validVulnerable],
+    ['Not vulnerable', advisory.notVulnerable, validNotVulnerable],
+  ]) {
+    if (!tokens.length) throw new InputError(`nginx advisories: ${where} has no "${name}:" versions`);
+    const bad = tokens.find((t) => !valid(t));
+    if (bad) throw new InputError(`nginx advisories: unrecognised "${name}:" version range "${bad}" in "${title}"`);
+  }
+  return advisory;
 }
 
 function parseNginxAdvisories(html) {
-  const advisories = [];
-  for (const [, body] of html.matchAll(/<li><p>([\s\S]*?)<\/p><\/li>/g)) {
-    const lines = body.split(/<br\s*\/?>/i).map((l) => decodeEntities(l.replace(/<[^>]+>/g, '')).trim());
-    const field = (name) => {
-      const line = lines.find((l) => l.startsWith(`${name}:`));
-      return line ? line.slice(name.length + 1).trim() : '';
-    };
-    const severity = field('Severity').toLowerCase();
-    const vulnerable = field('Vulnerable');
-    if (!severity || !vulnerable) continue;
-    advisories.push({
-      title: lines[0],
-      severity,
-      ids: [...new Set(lines.join(' ').match(/CVE-\d{4}-\d+/g) || [])],
-      vulnerable: splitList(vulnerable),
-      notVulnerable: splitList(field('Not vulnerable')),
-    });
+  if (!html.trim()) throw new InputError('nginx advisories: the page is empty');
+  if (!/<title>[^<]*security advisories[^<]*<\/title>/i.test(html)) {
+    throw new InputError(`nginx advisories: not the nginx.org security advisories page (${pageShape(html)})`);
   }
-  if (advisories.length < 10) {
-    throw new InputError(`nginx advisories: parsed ${advisories.length} entries; the page format may have changed`);
+  if (!/<\/html>\s*$/i.test(html)) {
+    throw new InputError(`nginx advisories: the page is incomplete, it does not end with </html> (${pageShape(html)})`);
+  }
+  const advisories = [...html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)]
+    .map(([, body]) => body)
+    .filter((body) => /vulnerable/i.test(body) || /CVE-\d/.test(body))
+    .map(parseAdvisory);
+  if (!advisories.length) {
+    throw new InputError(`nginx advisories: found no advisories (${pageShape(html)}); the page format may have changed`);
+  }
+  // Every advisory on the page must be one of those parsed: an entry in some
+  // other markup would otherwise be left out without a trace.
+  const text = pageText(html);
+  const vulnerableLines = (text.match(/\bVulnerable:/g) || []).length;
+  const parsedIds = new Set(advisories.flatMap((a) => a.ids));
+  const unparsedIds = [...new Set(text.match(CVE_ID) || [])].filter((id) => !parsedIds.has(id));
+  if (vulnerableLines !== advisories.length || unparsedIds.length) {
+    throw new InputError(`nginx advisories: parsed ${advisories.length} advisories, but the page has ${vulnerableLines} "Vulnerable:" lines`
+      + `${unparsedIds.length ? ` and CVE ids outside them (${unparsedIds.slice(0, 5).join(', ')})` : ''}; the page format may have changed`);
   }
   return advisories;
 }
@@ -158,8 +221,8 @@ function parseNginxAdvisories(html) {
 function advisoryAffects(advisory, version) {
   return advisory.vulnerable.some((token) => {
     if (token === 'all') return true;
-    if (token === 'none' || /^nginx\/Windows\b/i.test(token)) return false;
-    const m = token.match(/^(\d+(?:\.\d+)*)(?:-(\d+(?:\.\d+)*))?$/);
+    if (token === 'none' || WINDOWS_ONLY.test(token)) return false;
+    const m = token.match(VERSION_RANGE);
     if (!m) throw new InputError(`nginx advisories: unrecognised version range "${token}" in "${advisory.title}"`);
     const [, low, high = low] = m;
     return compareVersions(version, low) >= 0 && compareVersions(version, high) <= 0;
@@ -189,7 +252,7 @@ function nginxFindings(report, advisories) {
       kind: 'nginx.org',
       apkPackage: null,
       path: '',
-      title: `${a.title} (nginx severity: ${a.severity})`,
+      title: `${a.title} (${a.severity ? `nginx severity: ${a.severity}` : 'not rated by nginx.org'})`,
       url: NGINX_ADVISORIES_URL,
       evidence: 'vendor advisory (nginx.org)',
     })));
@@ -215,7 +278,10 @@ function bySeverity(a, b) {
 function evaluate({ report, base = null, published = null, nginxAdvisories = null }) {
   const findings = [...trivyFindings(report), ...(nginxAdvisories ? nginxFindings(report, nginxAdvisories) : [])]
     .sort(bySeverity);
-  const baseKeys = base ? new Set(trivyFindings(base).map(keyOf)) : null;
+  // nginx comes from the base image, so its advisories are checked there too.
+  const baseFindings = base ? [...trivyFindings(base),
+    ...(nginxAdvisories && osPackages(base).some((p) => p.Name === 'nginx') ? nginxFindings(base, nginxAdvisories) : [])] : null;
+  const baseKeys = base ? new Set(baseFindings.map(keyOf)) : null;
   const keys = new Set(findings.map(keyOf));
   const result = {
     findings: findings.map((f) => ({
@@ -224,7 +290,7 @@ function evaluate({ report, base = null, published = null, nginxAdvisories = nul
       violation: violatesPolicy(f),
       origin: baseKeys ? (baseKeys.has(keyOf(f)) ? 'upstream base image' : 'added by nginx-server') : 'unknown',
     })),
-    baseOnly: base ? trivyFindings(base).filter((f) => isSevere(f) && !keys.has(keyOf(f))).sort(bySeverity) : null,
+    baseOnly: base ? baseFindings.filter((f) => isSevere(f) && !keys.has(keyOf(f))).sort(bySeverity) : null,
     comparison: null,
   };
   if (published) {
@@ -285,12 +351,19 @@ function render(result, { title, arch, report, notes = [] }) {
     '',
     countTable(result.findings),
   ];
+  const header = ['| Policy | ID | Severity | Package | Installed | Fixed | Arch | Fix available | Remediation | Evidence | Origin | Impact |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'];
   const severe = result.findings.filter(isSevere);
   if (severe.length) {
-    lines.push('', '#### CRITICAL and HIGH findings', '',
-      '| Policy | ID | Severity | Package | Installed | Fixed | Arch | Fix available | Remediation | Evidence | Origin | Impact |',
-      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-      ...severe.map((f) => findingRow(f, arch)));
+    lines.push('', '#### CRITICAL and HIGH findings', '', ...header, ...severe.map((f) => findingRow(f, arch)));
+  }
+  // nginx is not in the Trivy report, so its advisories reach neither the
+  // artifact nor code scanning; the other nginx.org findings are listed here.
+  const nginx = result.findings.filter((f) => f.kind === 'nginx.org' && !isSevere(f));
+  if (nginx.length) {
+    lines.push('', '#### Other nginx.org advisories affecting the installed nginx', '',
+      'Listed here because nginx is not part of the Trivy report. An advisory nginx.org does not rate is UNKNOWN, which never fails the policy.',
+      '', ...header, ...nginx.map((f) => findingRow(f, arch)));
   }
   if (result.baseOnly) {
     lines.push('', `CRITICAL/HIGH findings present only in the upstream base image (cleared by this image's build): ${result.baseOnly.length ? result.baseOnly.map((f) => `${f.id} (${f.pkg})`).join(', ') : 'none'}.`);
@@ -304,7 +377,7 @@ function render(result, { title, arch, report, notes = [] }) {
       `- CRITICAL/HIGH cleared by rebuilding: ${list(result.comparison.clearedByRebuild)}`,
       `- CRITICAL/HIGH new in the rebuild: ${list(result.comparison.newInRebuild)}`);
   }
-  lines.push('', 'MEDIUM, LOW and UNKNOWN findings are listed in the job artifact.', '');
+  lines.push('', 'Trivy\'s MEDIUM, LOW and UNKNOWN findings are listed in the job artifact.', '');
   return lines.join('\n');
 }
 
@@ -323,6 +396,12 @@ function annotations(result, { arch }) {
   const reported = result.findings.filter((f) => f.severity === 'HIGH' && !f.violation);
   if (reported.length) {
     out.push(`::warning title=${escapeProperty(`HIGH findings without an applicable fix (linux/${arch})`)}::${escapeData(reported.map((f) => `${f.id} ${f.pkg} ${f.installed}`).join('; '))}`);
+  }
+  // A fixed nginx release exists, but the advisory's rating (now usually none)
+  // keeps it within policy: still name it on the run page.
+  const nginxFixed = result.findings.filter((f) => f.kind === 'nginx.org' && f.fixed && !f.violation);
+  if (nginxFixed.length) {
+    out.push(`::warning title=${escapeProperty(`nginx advisories with a fixed release (linux/${arch})`)}::${escapeData(nginxFixed.map((f) => `${f.id} (${f.severity}) nginx ${f.installed}: ${f.remediation.text}`).join('; '))}`);
   }
   return out;
 }

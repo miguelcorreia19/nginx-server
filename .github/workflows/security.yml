@@ -116,8 +116,15 @@ jobs:
           trivy image --skip-db-update --format json --image-src remote --platform "linux/$ARCH" \
             --output "scan-results/base-$ARCH.json" "$BASE"
 
+      # -f fails the step on an HTTP error. The response's status, type, size
+      # and final URL are logged and kept with the page in the artifact.
       - name: Fetch the nginx.org security advisories
-        run: curl -fsSL --retry 3 -o scan-results/nginx-advisories.html "$NGINX_ADVISORIES_URL"
+        run: |
+          curl -fsSL --retry 3 -o scan-results/nginx-advisories.html \
+            -w 'HTTP %{http_code}, %{content_type}, %{size_download} bytes, %{num_redirects} redirect(s), from %{url_effective}\n' \
+            "$NGINX_ADVISORIES_URL" > scan-results/nginx-advisories-response.txt \
+            || { status=$?; cat scan-results/nginx-advisories-response.txt; exit "$status"; }
+          cat scan-results/nginx-advisories-response.txt
 
       - name: Convert the report to SARIF
         id: sarif
@@ -246,8 +253,15 @@ jobs:
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # -f fails the step on an HTTP error. The response's status, type, size
+      # and final URL are logged and kept with the page in the artifact.
       - name: Fetch the nginx.org security advisories
-        run: curl -fsSL --retry 3 -o scan-results/nginx-advisories.html "$NGINX_ADVISORIES_URL"
+        run: |
+          curl -fsSL --retry 3 -o scan-results/nginx-advisories.html \
+            -w 'HTTP %{http_code}, %{content_type}, %{size_download} bytes, %{num_redirects} redirect(s), from %{url_effective}\n' \
+            "$NGINX_ADVISORIES_URL" > scan-results/nginx-advisories-response.txt \
+            || { status=$?; cat scan-results/nginx-advisories-response.txt; exit "$status"; }
+          cat scan-results/nginx-advisories-response.txt
 
       - name: Apply the vulnerability policy to the candidate
         env:

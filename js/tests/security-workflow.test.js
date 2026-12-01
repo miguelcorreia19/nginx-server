@@ -118,6 +118,20 @@ describe('security scan workflow — coverage and failure visibility', () => {
     expect(security.match(/node \.github\/scripts\/security-report\.js/g)).toHaveLength(2);
   });
 
+  // An HTTP error must fail the fetch rather than hand an error page to the
+  // policy step, and every fetch records what the server actually returned.
+  it('fetches the nginx.org advisories failing on HTTP errors, recording the response, for every policy check', () => {
+    const fetches = [...security.matchAll(/- name: Fetch the nginx\.org security advisories\n\s+run: \|\n([\s\S]*?)\n\n/g)]
+      .map(([, body]) => body);
+    expect(fetches).toHaveLength(2);
+    for (const body of fetches) {
+      expect(body).toMatch(/curl -fsSL --retry 3 -o scan-results\/nginx-advisories\.html /);
+      expect(body).toMatch(/-w '[^']*%\{http_code\}[^']*%\{content_type\}[^']*%\{size_download\}[^']*%\{url_effective\}/);
+      expect(body).toMatch(/\|\| \{ status=\$\?; cat [^;]+; exit "\$status"; \}/);
+    }
+    expect(security.match(/--nginx-advisories scan-results\/nginx-advisories\.html/g)).toHaveLength(2);
+  });
+
   // Without "comprehensive", Trivy leaves out the Python packages Alpine
   // installs for Certbot, where this image's known HIGH findings are; the
   // expectation makes the policy step refuse such a report rather than pass it.

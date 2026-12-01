@@ -24,7 +24,7 @@ const pythonPackage = (Name, Version, FilePath) => ({ Name, Version, FilePath })
 // Python result lists every distribution an apk package installed, at the
 // metadata path that package's file list names.
 function report({
-  osVulns = [], libVulns = [], packages = [],
+  osVulns = [], libVulns = [], packages = [], nginx = '1.31.9-r1',
   pythonPackages = [pythonPackage('cryptography', '47.0.0', CRYPTOGRAPHY_METADATA)],
 } = {}) {
   return {
@@ -35,7 +35,7 @@ function report({
       {
         Target: 'nginx-server:test (alpine 3.24.4)', Class: 'os-pkgs', Type: 'alpine',
         Packages: [
-          { Name: 'nginx', Version: '1.31.9-r1', InstalledFiles: ['usr/sbin/nginx'] },
+          { Name: 'nginx', Version: nginx, InstalledFiles: ['usr/sbin/nginx'] },
           { Name: 'py3-cryptography', Version: '47.0.0-r0', InstalledFiles: [CRYPTOGRAPHY_METADATA] },
           ...packages,
         ],
@@ -66,10 +66,19 @@ const appliedCryptographyFinding = (severity) => vuln('CVE-2026-1', 'cryptograph
   DataSource: { ID: 'ghsa', Name: 'GitHub Security Advisory pip' },
 });
 
+// One advisory as nginx.org's xsls/security.xsls renders it; a null severity
+// leaves out the "Severity:" line, as nginx.org has since 2026-11-25.
 const advisoryItem = (title, severity, cve, notVulnerable, vulnerable) =>
-  `<li><p>${title}<br>Severity: ${severity}<br><a href="#">Advisory</a><br><a href="#">${cve}</a><br>Not vulnerable: ${notVulnerable}<br>Vulnerable: ${vulnerable}</p></li>`;
+  `<li><p>${title}<br>${severity === null ? '' : `Severity: ${severity}<br>`}<a href="#">Advisory</a><br><a href="#">${cve}</a><br>Not vulnerable: ${notVulnerable}<br>Vulnerable: ${vulnerable}</p></li>`;
 
-const advisoriesHtml = [
+// The page around the list, reduced to what identifies it.
+const advisoryPage = (items) => '<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">\n'
+  + '<html><head><meta charset="utf-8"><title>nginx security advisories</title></head><body>'
+  + '<div id="menu"><ul><li>english<br></li><li><a href="../news.html">news</a></li><li>security<br></li></ul></div>'
+  + `<div id="content"><h2>nginx security advisories</h2><ul>\n\n${items.map((li) => `${li}\n\n`).join('')}</ul></div>`
+  + '<div id="footer">footer</div></body></html>\n';
+
+const advisoriesHtml = advisoryPage([
   advisoryItem('Memory corruption in HTTP/2 flow control', '<b>major</b>', 'CVE-2026-123007', '1.31.9+, 1.30.7+', '1.9.5-1.31.8'),
   advisoryItem('Use-after-free in HTTP/3', 'medium', 'CVE-CVE-2026-121810', '1.31.9+, 1.30.7+', '1.25.0-1.31.8'),
   advisoryItem('Future issue', '<b>major</b>', 'CVE-2027-1', '1.31.10+', '1.31.0-1.31.9'),
@@ -79,7 +88,7 @@ const advisoriesHtml = [
   advisoryItem('Not sanitized', 'none', 'CVE-2009-4487', 'none', 'all'),
   advisoryItem('Unrated issue', 'grave', 'CVE-2026-9', '1.31.10+', '1.31.0-1.31.9'),
   ...Array.from({ length: 6 }, (_, i) => advisoryItem(`Filler ${i}`, 'low', `CVE-2000-${i}`, '1.0.0+', '0.1.0-0.9.9')),
-].map((li) => `${li}\n`).join('');
+]);
 
 describe('security report — failure policy', () => {
   it('fails on a HIGH OS-package finding that Alpine has fixed', () => {
@@ -235,6 +244,163 @@ describe('security report — nginx.org advisories', () => {
   });
 });
 
+// Excerpts of the real page (see the comment at the top of each fixture): the
+// same 15 advisories before and after nginx.org removed the "Severity:" lines on
+// 2026-11-25, which made the previous parser drop every entry.
+describe('security report — the nginx.org advisory page as published', () => {
+  const fixture = (name) => fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
+  const unratedPage = fixture('nginx-advisories-unrated.html');
+  const ratedPage = fixture('nginx-advisories-rated.html');
+  const unrated = parseNginxAdvisories(unratedPage);
+  const rated = parseNginxAdvisories(ratedPage);
+  const byId = (list, id) => list.find((a) => a.ids.includes(id) || a.title === id);
+  const nginxFindings = (advisories, nginx) => evaluate({ report: report({ nginx }), nginxAdvisories: advisories })
+    .findings.filter((f) => f.kind === 'nginx.org');
+
+  it('parses every advisory of the current, unrated format', () => {
+    expect(unrated).toHaveLength(15);
+    expect(unrated.every((a) => a.severity === null)).toBe(true);
+    expect(byId(unrated, 'CVE-2026-132779')).toEqual({
+      title: 'Excessive CPU usage in TLS 1.3 with ssl_early_data', severity: null, ids: ['CVE-2026-132779'],
+      vulnerable: ['1.21.4-1.31.9'], notVulnerable: ['1.31.10+', '1.30.8+'],
+    });
+  });
+
+  it('still parses the historical format with "Severity:" lines, to the same advisories', () => {
+    expect(rated.map((a) => a.severity)).toEqual(['medium', 'medium', 'minor', 'medium', 'medium', 'major', 'low',
+      'medium', 'medium', 'medium', 'medium', 'major', 'none', 'major', 'major']);
+    expect(rated.map(({ severity, ...a }) => a)).toEqual(unrated.map(({ severity, ...a }) => a));
+  });
+
+  it('reads identifiers, multi-range and single-version entries and patch lines as published', () => {
+    expect(byId(unrated, 'CVE-2009-3555').ids).toEqual(['CVE-2009-3555']); // next to VU#120541
+    expect(byId(unrated, 'CVE-2011-4315').vulnerable).toEqual(['0.6.18-1.1.7']); // no advisory link
+    expect(byId(unrated, 'Vulnerabilities with Windows 8.3 filename pseudonyms').ids).toEqual([]); // CORE-2010-0121 only
+    expect(byId(unrated, 'CVE-2016-4450').vulnerable).toEqual(['1.3.9-1.11.0']); // "(for 1.9.13-1.11.0)" patch lines
+    expect(byId(unrated, 'CVE-2013-2070').notVulnerable).toEqual(['1.5.0+', '1.4.1+', '1.2.9+']);
+    const twoRanges = byId(unrated, 'CVE-2026-93479');
+    expect(twoRanges.vulnerable).toEqual(['1.31.2-1.31.6', '1.30.0-1.30.5']);
+    expect([advisoryAffects(twoRanges, '1.30.3'), advisoryAffects(twoRanges, '1.31.1'), advisoryAffects(twoRanges, '1.31.7')])
+      .toEqual([true, false, false]);
+    const single = byId(unrated, 'CVE-2024-32760');
+    expect([advisoryAffects(single, '1.26.0'), advisoryAffects(single, '1.26.1')]).toEqual([true, false]);
+    expect(advisoryAffects(byId(unrated, 'CVE-2011-4963'), '1.0.0')).toBe(false); // nginx/Windows only
+  });
+
+  it('finds nginx 1.31.9 affected by CVE-2026-132779, fixed in 1.31.10, and by the unfixed CVE-2009-4487', () => {
+    const findings = nginxFindings(unrated, '1.31.9-r1');
+    expect(findings.map((f) => [f.id, f.severity, f.fixed, f.violation])).toEqual([
+      ['CVE-2009-4487', 'UNKNOWN', '', false],
+      ['CVE-2026-132779', 'UNKNOWN', '1.31.10', false],
+    ]);
+    expect(findings[1]).toMatchObject({
+      installed: '1.31.9-r1',
+      title: 'Excessive CPU usage in TLS 1.3 with ssl_early_data (not rated by nginx.org)',
+      remediation: { actionable: true, text: 'move the base image to nginx 1.31.10 or later' },
+    });
+  });
+
+  it('classifies the same advisories as before when the page still rated them', () => {
+    expect(nginxFindings(rated, '1.31.9-r1').map((f) => [f.id, f.severity, f.title])).toEqual([
+      ['CVE-2026-132779', 'MEDIUM', 'Excessive CPU usage in TLS 1.3 with ssl_early_data (nginx severity: medium)'],
+      ['CVE-2009-4487', 'LOW', 'An error log data are not sanitized (nginx severity: none)'],
+    ]);
+  });
+
+  it('finds the fixed release 1.31.10 affected only by CVE-2009-4487, and older releases by more', () => {
+    expect(nginxFindings(unrated, '1.31.10-r1').map((f) => f.id)).toEqual(['CVE-2009-4487']);
+    expect(nginxFindings(unrated, '1.31.8-r1').map((f) => f.id).sort())
+      .toEqual(['CVE-2009-4487', 'CVE-2026-123634', 'CVE-2026-120993', 'CVE-2026-132779'].sort());
+  });
+
+  it('reports every CVE of an advisory that lists several', () => {
+    const page = advisoryPage([advisoryItem('Two issues', null,
+      'CVE-2027-100001</a>  <a href="#">CVE-2027-100002', '1.31.11+', '1.31.0-1.31.10')]);
+    const [advisory] = parseNginxAdvisories(page);
+    expect(advisory.ids).toEqual(['CVE-2027-100001', 'CVE-2027-100002']);
+    expect(nginxFindings([advisory], '1.31.9-r1').map((f) => [f.id, f.fixed]))
+      .toEqual([['CVE-2027-100001', '1.31.11'], ['CVE-2027-100002', '1.31.11']]);
+  });
+
+  // nginx is installed by the base image, so its advisories are attributed to
+  // it whenever the base scan has the same nginx.
+  it('attributes an nginx advisory to the upstream base image that installs that nginx', () => {
+    const origin = (base) => evaluate({ report: report(), base, nginxAdvisories: unrated })
+      .findings.find((f) => f.id === 'CVE-2026-132779').origin;
+    expect(origin(report())).toBe('upstream base image');
+    expect(origin(report({ nginx: '1.31.10-r1' }))).toBe('added by nginx-server');
+    const noNginx = report();
+    noNginx.Results[0].Packages = noNginx.Results[0].Packages.filter((p) => p.Name !== 'nginx');
+    expect(origin(noNginx)).toBe('added by nginx-server');
+  });
+
+  // A rated "major" advisory still fails the policy exactly as before.
+  it('still fails the policy on a rated major advisory with a fix', () => {
+    const page = advisoryPage([advisoryItem('Severe issue', '<b>major</b>', 'CVE-2027-100003', '1.31.11+', '1.31.0-1.31.10')]);
+    const result = evaluate({ report: report(), nginxAdvisories: parseNginxAdvisories(page) });
+    expect(result.violations.map((f) => [f.id, f.severity])).toEqual([['CVE-2027-100003', 'HIGH']]);
+  });
+});
+
+describe('security report — unusable nginx.org advisory input', () => {
+  const unratedPage = fs.readFileSync(path.join(__dirname, 'fixtures', 'nginx-advisories-unrated.html'), 'utf8');
+  const good = (n) => advisoryItem(`Issue ${n}`, null, `CVE-2027-10${n}`, '1.31.11+', '1.31.0-1.31.10');
+  const withEntry = (li) => advisoryPage([good(1), li, good(2)]);
+  const refuses = (page, message) => expect(() => parseNginxAdvisories(page)).toThrow(message);
+
+  it('refuses an empty response', () => {
+    refuses('', /the page is empty/);
+    refuses(' \n', /the page is empty/);
+  });
+
+  // The workflow's curl -f fails the fetch on an HTTP error status; this is an
+  // error page that reaches the parser anyway, e.g. served with status 200.
+  it('refuses an HTTP error page', () => {
+    const errorPage = '<html>\r\n<head><title>503 Service Temporarily Unavailable</title></head>\r\n<body>\r\n'
+      + '<center><h1>503 Service Temporarily Unavailable</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n';
+    refuses(errorPage, /not the nginx\.org security advisories page \(\d+ bytes, 0 list items/);
+  });
+
+  it('refuses a truncated page', () => {
+    refuses(unratedPage.slice(0, Math.floor(unratedPage.length / 2)), /the page is incomplete/);
+  });
+
+  it('refuses the right page with the advisories in unexpected markup', () => {
+    const table = advisoryPage([]).replace('<ul>\n\n</ul>',
+      '<table><tr><td>Issue</td><td>CVE-2027-1001</td><td>Not vulnerable: 1.31.11+</td><td>Vulnerable: 1.31.0-1.31.10</td></tr></table>');
+    refuses(table, /found no advisories \(.*1 "Vulnerable:" lines, 1 CVE ids\)/);
+    const mixed = advisoryPage([good(1)]).replace('<div id="footer">',
+      '<div><p>New issue<br>CVE-2027-1009<br>Not vulnerable: 1.31.11+<br>Vulnerable: 1.31.0-1.31.10</p></div><div id="footer">');
+    refuses(mixed, /parsed 1 advisories, but the page has 2 "Vulnerable:" lines and CVE ids outside them \(CVE-2027-1009\)/);
+  });
+
+  // One bad entry fails the whole page and names that entry; it is never
+  // dropped while the rest are used.
+  it('refuses an entry in an unfamiliar format among valid ones', () => {
+    refuses(withEntry('<li><p>New issue<br><a href="#">CVE-2027-1005</a><br>Fixed in: 1.31.11<br>Affected: 1.0.0-1.31.10</p></li>'),
+      /entry 2 \("New issue"\) has no "Vulnerable:" versions/);
+  });
+
+  it('refuses missing, empty or malformed version ranges', () => {
+    refuses(withEntry(advisoryItem('No fix list', null, 'CVE-2027-1005', '', '1.0.0-1.31.10')),
+      /entry 2 \("No fix list"\) has no "Not vulnerable:" versions/);
+    refuses(withEntry('<li><p>No fix line<br><a href="#">CVE-2027-1005</a><br>Vulnerable: 1.0.0-1.31.10</p></li>'),
+      /entry 2 \("No fix line"\) has no "Not vulnerable:" versions/);
+    refuses(withEntry(advisoryItem('Empty range', null, 'CVE-2027-1005', '1.31.11+', '')), /has no "Vulnerable:" versions/);
+    refuses(withEntry(advisoryItem('Odd range', null, 'CVE-2027-1005', '1.31.11+', '1.31.x')),
+      /unrecognised "Vulnerable:" version range "1\.31\.x" in "Odd range"/);
+    refuses(withEntry(advisoryItem('Odd fix', null, 'CVE-2027-1005', 'soon', '1.0.0-1.31.10')),
+      /unrecognised "Not vulnerable:" version range "soon" in "Odd fix"/);
+    refuses(withEntry(advisoryItem('Twice', null, 'CVE-2027-1005', '1.31.11+<br>Vulnerable: 1.0.0', '1.0.0-1.31.10')),
+      /entry 2 \("Twice"\) has 2 "Vulnerable:" lines/);
+  });
+
+  it('refuses an entry with an empty rating or no title', () => {
+    refuses(withEntry(advisoryItem('Blank rating', '', 'CVE-2027-1005', '1.31.11+', '1.0.0-1.31.10')), /empty "Severity:" line/);
+    refuses(withEntry('<li><p>Not vulnerable: 1.31.11+<br>Vulnerable: 1.0.0-1.31.10</p></li>'), /entry 2 has no title/);
+  });
+});
+
 describe('security report — Python dependency coverage', () => {
   it('accepts a report that analysed every Python distribution an Alpine package installed', () => {
     expect(pythonCoverage(certbotImage(), 'r.json', ['certbot'])).toBe(2);
@@ -359,5 +525,42 @@ describe('security report — input validation and exit status', () => {
     const res = run('--report', write('ok.json', report()), '--nginx-advisories', write('page.html', '<html></html>'));
     expect(res.status).toBe(2);
     expect(res.stdout).toMatch(/Security report input unusable/);
+  });
+
+  const unratedPage = fs.readFileSync(path.join(__dirname, 'fixtures', 'nginx-advisories-unrated.html'), 'utf8');
+
+  it('exits 0 on the current advisory page, listing CVE-2026-132779 and warning about its fixed release', () => {
+    const summary = path.join(dir, 'nginx.md');
+    const res = run('--report', write('nginx.json', certbotImage()), '--expect-python-from', 'certbot',
+      '--nginx-advisories', write('unrated.html', unratedPage), '--summary', summary);
+    expect(res.status).toBe(0);
+    const markdown = fs.readFileSync(summary, 'utf8');
+    expect(markdown).toMatch(/\*\*Policy: pass\*\*/);
+    expect(markdown).toMatch('#### Other nginx.org advisories affecting the installed nginx');
+    expect(markdown).toMatch(/\| report \| \[CVE-2026-132779\]\([^)]+\) \| UNKNOWN \| nginx \| 1\.31\.9-r1 \| 1\.31\.10 \|/);
+    expect(markdown).toMatch('Python dependencies: all 2 distributions installed by Alpine packages were analysed.');
+    expect(res.stdout).toMatch(/^::warning title=nginx advisories with a fixed release \(linux\/amd64\)::CVE-2026-132779 \(UNKNOWN\) nginx 1\.31\.9-r1: move the base image to nginx 1\.31\.10 or later$/m);
+  });
+
+  it('exits 2, never 0, on an empty, error, truncated or partly unparseable advisory page', () => {
+    const pages = {
+      'empty.html': '',
+      'error.html': '<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>\n',
+      'truncated.html': unratedPage.slice(0, unratedPage.indexOf('CVE-2009-4487')),
+      'partial.html': unratedPage.replace('Vulnerable: all', 'Affected: all'),
+    };
+    for (const [name, page] of Object.entries(pages)) {
+      const res = run('--report', write(`r-${name}.json`, report()), '--nginx-advisories', write(name, page));
+      expect([name, res.status]).toEqual([name, 2]);
+      expect(res.stdout).toMatch(/^::error title=Security report input unusable::nginx advisories: /m);
+      expect(res.stdout).not.toMatch(/Policy: pass/);
+    }
+  });
+
+  it('exits 1, not 2, when a rated nginx advisory violates the policy', () => {
+    const page = advisoryPage([advisoryItem('Severe issue', '<b>major</b>', 'CVE-2027-100003', '1.31.11+', '1.31.0-1.31.10')]);
+    const res = run('--report', write('major.json', report()), '--nginx-advisories', write('major.html', page));
+    expect(res.status).toBe(1);
+    expect(res.stdout).toMatch(/^::error title=HIGH CVE-2027-100003 \(linux\/amd64\)::nginx 1\.31\.9-r1: move the base image to nginx 1\.31\.11 or later/m);
   });
 });

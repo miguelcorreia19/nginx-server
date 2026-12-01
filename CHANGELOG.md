@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Internal
+
+- **The security scan reads the nginx.org advisory page again.** On 2026-11-25 nginx.org removed the "Severity:" line from every advisory ([nginx/nginx.org@b9f18f60](https://github.com/nginx/nginx.org/commit/b9f18f60d2)). The report script skipped every entry without one, found none, and from that day every daily scan stopped on both architectures with *Security report input unusable* (exit 2) instead of evaluating the image. A rating is now optional; an unrated advisory is reported as UNKNOWN, and the old ratings are still understood. In exchange, the parser no longer skips anything: every list entry that mentions a vulnerability must parse completely (title, "Not vulnerable:" and "Vulnerable:" versions in a known form), every "Vulnerable:" line and CVE identifier on the page must belong to a parsed advisory, and the page must be the advisory page and complete; any other result is a scanner failure that names the entry or describes what was fetched. The fixed minimum of ten entries is gone. The fetch step logs and keeps the response's status, content type, size and final URL.
+- nginx.org findings below HIGH are now listed in the job summary (they are not part of Trivy's report, so they appeared nowhere but in the counts), and one with a fixed nginx release is raised as a warning annotation. They are attributed to the upstream base image when its nginx has them too, as it installs nginx, rather than to nginx-server. This matters now that no nginx advisory carries a rating: CVE-2026-132779 (*Excessive CPU usage in TLS 1.3 with ssl_early_data*, fixed in 1.31.10) affects the nginx 1.31.9 of the current image and is reported as UNKNOWN, which never fails the policy. The failure policy itself is unchanged.
+
 ## [5.1.2] — 2026-11-22
 
 Security maintenance release. The image is rebuilt from the unchanged Dockerfile, so that its `apk upgrade --available` picks up the Alpine 3.24 security builds of libxml2 and OpenSSL published since 5.1.1. No application or configuration change is intended.

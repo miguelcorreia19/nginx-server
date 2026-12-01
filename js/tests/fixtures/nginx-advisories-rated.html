@@ -1,0 +1,42 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<!-- Excerpt of https://nginx.org/en/security_advisories.html as archived on 2026-11-25 07:24 UTC (web.archive.org), before nginx.org removed the Severity lines. Banner and most of the menu removed; the advisory entries are verbatim. -->
+<html><head><meta charset="utf-8"><title>nginx security advisories</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../css/style_en.css"></head><body><div id="main"><div id="menu"><nav class="nav"><div><ul class="mobilemenu"><li>english<br></li><li><a href="../news.html">news</a></li><li><a href="download.html">download</a></li><li>security<br></li><li><a href="docs/">documentation</a></li></ul></div></nav></div><div id="content"><h2>nginx security advisories</h2><p>
+All nginx security issues should be reported
+via one of the methods listed
+<a href="https://github.com/nginx/nginx/blob/master/SECURITY.md">here</a>.
+</p><p>
+Patches are signed using one of the
+<a href="pgp_keys.html">PGP public keys</a>.
+</p><ul>
+
+<li><p>Excessive CPU usage in TLS 1.3 with ssl_early_data<br>Severity: medium<br><a href="https://my.f5.com/manage/s/article/K000163947">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2026-132779">CVE-2026-132779</a><br>Not vulnerable: 1.31.10+, 1.30.8+<br>Vulnerable: 1.21.4-1.31.9</p></li>
+
+<li><p>Use-after-free during response processing in resolver<br>Severity: medium<br><a href="https://my.f5.com/manage/s/article/K000163925">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2026-123634">CVE-2026-123634</a><br>Not vulnerable: 1.31.9+, 1.30.7+<br>Vulnerable: 0.6.18-1.31.8</p></li>
+
+<li><p>NULL pointer dereference when using PROXY protocol version 2<br>Severity: minor<br><a href="https://my.f5.com/manage/s/article/K000163932">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2026-120993">CVE-2026-120993</a><br>Not vulnerable: 1.31.9+<br>Vulnerable: 1.31.4-1.31.8</p></li>
+
+<li><p>Buffer overflow in script evaluation<br>Severity: medium<br><a href="https://my.f5.com/manage/s/article/K000162607">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2026-93479">CVE-2026-93479</a><br>Not vulnerable: 1.31.7+, 1.30.6+<br>Vulnerable: 1.31.2-1.31.6, 1.30.0-1.30.5</p></li>
+
+<li><p>Buffer overwrite in HTTP/3<br>Severity: medium<br><a href="https://mailman.nginx.org/pipermail/nginx-announce/2024/GMY32CSHFH6VFTN76HJNX7WNEX4RLHF6.html">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2024-32760">CVE-2024-32760</a><br>Not vulnerable: 1.27.0+, 1.26.1+<br>Vulnerable: 1.25.0-1.25.5, 1.26.0</p></li>
+
+<li><p>NULL pointer dereference in HTTP/3<br>Severity: <b>major</b><br><a href="https://mailman.nginx.org/pipermail/nginx-announce/2024/NW6MNW34VZ6HDIHH5YFBIJYZJN7FGNAV.html">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2024-24989">CVE-2024-24989</a><br>Not vulnerable: 1.25.4+<br>Vulnerable: 1.25.3</p></li>
+
+<li><p>Buffer overread in the ngx_http_mp4_module<br>Severity: low<br><a href="https://mailman.nginx.org/pipermail/nginx-announce/2024/UUOCLLONPR6244YQYU65PO5LB7JDYCWM.html">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2024-7347">CVE-2024-7347</a><br>Not vulnerable: 1.27.1+, 1.26.2+<br>Vulnerable: 1.5.13-1.27.0<br><a href="/download/patch.2024.mp4.txt">The patch</a>  <a href="/download/patch.2024.mp4.txt.asc">pgp</a></p></li>
+
+<li><p>NULL pointer dereference while writing client request body<br>Severity: medium<br><a href="https://mailman.nginx.org/pipermail/nginx-announce/2016/000179.html">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2016-4450">CVE-2016-4450</a><br>Not vulnerable: 1.11.1+, 1.10.1+<br>Vulnerable: 1.3.9-1.11.0<br><a href="/download/patch.2016.write.txt">The patch</a>  <a href="/download/patch.2016.write.txt.asc">pgp</a>  (for 1.9.13-1.11.0)<br><a href="/download/patch.2016.write2.txt">The patch</a>  <a href="/download/patch.2016.write2.txt.asc">pgp</a>  (for 1.3.9-1.9.12)</p></li>
+
+<li><p>Memory disclosure with specially crafted HTTP backend responses<br>Severity: medium<br><a href="https://mailman.nginx.org/pipermail/nginx-announce/2013/000114.html">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2013-2070">CVE-2013-2070</a><br>Not vulnerable: 1.5.0+, 1.4.1+, 1.2.9+<br>Vulnerable: 1.1.4-1.2.8, 1.3.9-1.4.0<br><a href="/download/patch.2013.chunked.txt">The patch</a>  <a href="/download/patch.2013.chunked.txt.asc">pgp</a>  (for 1.3.9-1.4.0)<br><a href="/download/patch.2013.proxy.txt">The patch</a>  <a href="/download/patch.2013.proxy.txt.asc">pgp</a>  (for 1.1.4-1.2.8)</p></li>
+
+<li><p>Vulnerabilities with Windows directory aliases<br>Severity: medium<br><a href="https://mailman.nginx.org/pipermail/nginx-announce/2012/000086.html">Advisory</a><br><a href="https://www.cve.org/CVERecord?id=CVE-2011-4963">CVE-2011-4963</a><br>Not vulnerable: 1.3.1+, 1.2.1+<br>Vulnerable: nginx/Windows 0.7.52-1.3.0</p></li>
+
+<li><p>Buffer overflow in resolver<br>Severity: medium<br><a href="https://www.cve.org/CVERecord?id=CVE-2011-4315">CVE-2011-4315</a><br>Not vulnerable: 1.1.8+, 1.0.10+<br>Vulnerable: 0.6.18-1.1.7</p></li>
+
+<li><p>Vulnerabilities with Windows 8.3 filename pseudonyms<br>Severity: <b>major</b><br><a href="http://www.coresecurity.com/content/filename-pseudonyms-vulnerabilities">CORE-2010-0121</a><br>Not vulnerable: 0.8.33+, 0.7.65+<br>Vulnerable: nginx/Windows 0.7.52-0.8.32</p></li>
+
+<li><p>An error log data are not sanitized<br>Severity: none<br><a href="https://www.cve.org/CVERecord?id=CVE-2009-4487">CVE-2009-4487</a><br>Not vulnerable: none<br>Vulnerable: all</p></li>
+
+<li><p>The renegotiation vulnerability in SSL protocol<br>Severity: <b>major</b><br><a href="http://www.kb.cert.org/vuls/id/120541">VU#120541</a>  <a href="https://www.cve.org/CVERecord?id=CVE-2009-3555">CVE-2009-3555</a><br>Not vulnerable: 0.8.23+, 0.7.64+<br>Vulnerable: 0.1.0-0.8.22<br><a href="/download/patch.cve-2009-3555.txt">The patch</a>  <a href="/download/patch.cve-2009-3555.txt.asc">pgp</a></p></li>
+
+<li><p>Buffer underflow vulnerability<br>Severity: <b>major</b><br><a href="http://www.kb.cert.org/vuls/id/180065">VU#180065</a>  <a href="https://www.cve.org/CVERecord?id=CVE-2009-2629">CVE-2009-2629</a><br>Not vulnerable: 0.8.15+, 0.7.62+, 0.6.39+, 0.5.38+<br>Vulnerable: 0.1.0-0.8.14<br><a href="/download/patch.180065.txt">The patch</a>  <a href="/download/patch.180065.txt.asc">pgp</a></p></li>
+
+</ul></div><div id="footer">© F5, Inc. All rights reserved.</div></div></body></html>
