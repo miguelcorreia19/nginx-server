@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [5.1.4] — 2026-12-02
+
+Security release. The image is rebuilt from the unchanged Dockerfile, so that its `apk upgrade --available` picks up the OpenSSL and BusyBox security builds Alpine 3.24 published on 2026-12-01. No application, configuration or Dockerfile change.
+
+### Security
+
+- **OpenSSL `3.5.9-r1` → `3.5.10-r0`** (`openssl`, `libssl3`, `libcrypto3`; Alpine aports `cfb6d670`, upstream [OpenSSL 3.5.10](https://github.com/openssl/openssl/releases/tag/openssl-3.5.10)). This is what failed the daily security scan of 5.1.3 on 2026-12-01 on both architectures: **CVE-2026-124709** (HIGH), *unbounded memory retention in QUIC server for rejected streams*, which Alpine had fixed in `3.5.9-r2` that morning, reported once for each of the three packages. Against the vulnerability database of 2026-12-02, 5.1.3 also fails on **CVE-2026-107494** (HIGH), *unbounded QUIC `RETIRE_CONNECTION_ID` frame sending queue*. The update also fixes CVE-2026-84786, CVE-2026-120666 and CVE-2026-121482 (MEDIUM) and CVE-2026-107493 and CVE-2026-84785 (LOW). The HIGH ratings are Red Hat's (CVSS 7.5); OpenSSL rates every CVE fixed in 3.5.10 as Low. Neither HIGH finding is reachable in the shipped configuration: both are in OpenSSL's own QUIC stack, which nothing in the image uses. nginx implements QUIC itself and takes only OpenSSL's QUIC TLS callbacks (`SSL_set_quic_tls_cbs`), and the generated configurations do not enable HTTP/3. Node.js, Python's `ssl`, `cryptography` and `curl` import no QUIC API.
+- **BusyBox `1.37.0-r31` → `1.37.0-r32`** (`busybox`, `busybox-binsh`, `ssl_client`; aports `b52cea3a`), fixing **CVE-2026-140044** (HIGH), *information disclosure via unconfigured HTTP daemon document root*, a further policy violation of 5.1.3 under the 2026-12-02 database. The fix gives Alpine's OpenRC `httpd` service an explicit document root and user. Those files belong to `busybox-extras-openrc`, which the image does not install (nor `busybox-extras` or OpenRC), and the image's BusyBox has no `httpd` applet, so the image was not exposed. Alpine records the fix against the whole `busybox` source package, so all three subpackages are reported. The BusyBox binary is built from the same sources as `r31`.
+- **Residual findings are not resolved by this release.** The same five HIGH findings as in 5.1.3 remain: CVE-2026-69247, CVE-2026-69249 and GHSA-537c-gmf6-5ccf (`py3-cryptography-47.0.0-r0`), and CVE-2026-97687 and CVE-2026-97689 (`py3-urllib3-2.7.0-r0`). So do CVE-2026-69248, CVE-2026-97688 and CVE-2026-59890 (MEDIUM), GHSA-xmj3-9gf7-h52w (LOW), and nginx.org's unfixed CVE-2009-4487 (unrated, reported as UNKNOWN). Alpine 3.24 still publishes no fixed build of either Python package. Their triage is unchanged: [docs/architecture.md → Known scanner findings](docs/architecture.md#known-scanner-findings-in-the-released-image). Scanned before publication on both architectures: no CRITICAL finding, and within the scan policy.
+
+### nginx-server image
+
+- **No functional change.** The base is still `nginx:1.31.10-alpine3.24` with the same upstream image, and nginx 1.31.10, Alpine 3.24.4, Certbot `5.10.0-r0`, Node.js 24.22.3 and Python 3.14.10 are unchanged. Of the image's 148 Alpine packages, only the six above differ from 5.1.3 on either architecture. nginx, Node.js, Python and `cryptography` load the new OpenSSL through the same `libssl.so.3`/`libcrypto.so.3` (nginx reports "built with OpenSSL 3.5.9, running with OpenSSL 3.5.10"). Compared with 5.1.3 on `linux/amd64` and `linux/arm64`, custom-certificate mode with RSA and ECDSA certificates (TLS 1.3 and 1.2 with the same ciphers, TLS 1.0/1.1 refused, HTTP/2 and HTTP/1.1, the served certificate, reverse proxying and its forwarded headers, the port-80 redirect, the refusing default vhost) and development mode's self-signed certificate behave identically. Against a Pebble test CA, Let's Encrypt mode issued at startup, renewed through `certbot_renew.sh` with an nginx reload, and came back after a restart.
+
+### Known issue (not changed by this release)
+
+- **Renewal after a container replacement**, as described under 5.1.3: a container that restores a certificate from `CERTBOT_BACKUP_PATH` does not restore the ACME account, so its renewals fail until `docker exec <container> cp -a /home/letsencrypt/accounts /etc/letsencrypt/` is run once.
+
+### Internal
+
+- The vulnerability policy and the security workflow are unchanged. The failing daily scans of 5.1.3 were correct policy violations (Alpine fixes available), not a scanner or parser fault.
+- `js/package.json` and `js/package-lock.json` report `5.1.4`.
+
 ## [5.1.3] — 2026-12-01
 
 Security release. nginx moves to 1.31.10 for CVE-2026-132779, the rebuild picks up Alpine's libxml2 and libexpat security builds, and Certbot moves to 5.10.0-r0 because Alpine 3.24 no longer publishes the 5.6.0-r0 build the image pinned. The vulnerability monitoring, which had stopped evaluating the image when nginx.org changed its advisory page, works again and now fails on any nginx advisory that has a fix, rated or not.
