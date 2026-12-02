@@ -7,7 +7,8 @@ const { createCert, deleteCert, createConf } = require("./manage_certs.js");
 const { validateBackupLineage } = require("./validate_backup.js");
 const { restoreLineageFromBackup, recoverInterruptedRestores } = require("./restore_lineage.js");
 const { bootstrapLineageFromBackup, recoverInterruptedBootstraps } = require("./bootstrap_lineage.js");
-const { restoreLineageAccounts } = require("./restore_accounts.js");
+const { restoreLineageAccounts, readRenewalAccount } = require("./restore_accounts.js");
+const { selectIssuanceAccount } = require("./issuance_account.js");
 const { exists, localLineagePaths } = require("./lineage_files.js");
 const migrateRenewalConfigs = require("./migrate_renewal.js");
 
@@ -42,12 +43,44 @@ const reportLineageAccounts = (result) => {
   }
 
   for (const { server, count } of result.ambiguous) {
-    warn(`${count} ACME accounts are now installed for ${server}. Each certificate renews with its own account, but Certbot cannot choose ` +
-      'between them for a new certificate, so requesting one from this server fails ("Please choose an account") — see docs/troubleshooting.md, ' +
-      '"New certificates fail with "Please choose an account"".');
+    warn(`${count} ACME accounts are now installed for ${server}. Each certificate keeps renewing with its own account. A new certificate ` +
+      'from this server is requested only for a config.json entry that names its account ("account") — see docs/letsencrypt.md, ' +
+      '"Several ACME accounts for one server".');
   }
 
   return unrenewable;
+};
+
+// The account a lineage currently renews with, read from its own renewal
+// config — the account a replacement of that lineage keeps. null when it
+// cannot be read; the selection rules then treat the request as a new one.
+const lineageAccount = (id) => {
+  try {
+    const { account, server } = readRenewalAccount(fs.readFileSync(renewalConfigPath(id), 'utf8'));
+    return account ? { account, server } : null;
+  } catch (_) {
+    return null;
+  }
+};
+
+// Decide which ACME account certificate `id` is requested with, and say so.
+// Returns the account to pass (null: let Certbot register the first one), or
+// undefined when no request may be made — see issuance_account.js.
+const chooseIssuanceAccount = async (id, entry, lineage) => {
+  const selection = await selectIssuanceAccount(id, { preference: entry.account, lineage });
+  if (selection.note) log(`Certificate ${id}: ${selection.note}`);
+  if (!selection.ok) {
+    error(`Certificate ${id}: ${selection.message}`);
+    error(`  Existing certificates and their renewals are not affected. See docs/troubleshooting.md, "A new certificate is not requested: ACME account not selected".`);
+    return undefined;
+  }
+  switch (selection.source) {
+    case 'lineage': log(`Certificate ${id}: requesting with its current ACME account ${selection.account} (${selection.server})`); break;
+    case 'preference': log(`Certificate ${id}: requesting with ACME account ${selection.account} (${selection.server}), as set in config.json`); break;
+    case 'single': log(`Certificate ${id}: requesting with ACME account ${selection.account}, the only account for ${selection.server}`); break;
+    default: log(`Certificate ${id}: no ACME account exists for ${selection.server} yet — Certbot registers one`);
+  }
+  return selection.account;
 };
 
 module.exports = async () => {
@@ -578,6 +611,11 @@ module.exports = async () => {
     // are skipped until their lineage is repaired or restored.
     //
     // Manage certificates
+    //
+    // Sites whose certificate was not requested because no ACME account could
+    // be chosen for it (issuance_account.js). Reported in the summary; their
+    // existing certificates, if any, are untouched.
+    const issuanceBlocked = new Set();
     for (let id in certs) {
 
       // Only ever true for a site absent from `certificates`, since that
@@ -592,6 +630,15 @@ module.exports = async () => {
         if (!check) { // have issues?
           log(`Certificate ${id} has issues — recreating`);
 
+          // Decided before anything is deleted: the replacement keeps this
+          // lineage's account, and if no account may be used the existing
+          // lineage is left exactly as it is rather than deleted for nothing.
+          const account = await chooseIssuanceAccount(id, certs[id], lineageAccount(id));
+          if (account === undefined) {
+            issuanceBlocked.add(id);
+            continue;
+          }
+
           const deleted = await deleteCert(id);
           if (deleted) log(`Certificate ${id} deleted`);
           else error(`Certificate ${id} deletion failed`);
@@ -600,7 +647,7 @@ module.exports = async () => {
 
           log(`Recreating certificate ${id}`);
 
-          const created = await createCert(id);
+          const created = await createCert(id, { account });
 
           if (created) {
             log(`Certificate ${id} created`);
@@ -613,7 +660,13 @@ module.exports = async () => {
 
         log(`Certificate ${id} does not exist — creating`);
 
-        const created = await createCert(id);
+        const account = await chooseIssuanceAccount(id, certs[id], null);
+        if (account === undefined) {
+          issuanceBlocked.add(id);
+          continue;
+        }
+
+        const created = await createCert(id, { account });
 
         if (created) log(`Certificate ${id} created`);
         else error(`Certificate ${id} creation failed`);
@@ -697,13 +750,16 @@ module.exports = async () => {
           ? 'leftover files, no renewal config — issuance suppressed'
           : suppressed.has(id)
             ? 'undiscoverable — issuance suppressed, existing lineage preserved'
-            : 'invalid'}`);
+            : issuanceBlocked.has(id)
+              ? 'not requested — no ACME account could be chosen (see above)'
+              : 'invalid'}`);
         log(`  domains: ${certs[id].names.join(', ')}`);
       } else {
         const { cert_domains, status } = final_certificates[id];
         log(`- ${id}: ${status}`);
         log(`  domains: ${cert_domains.join(', ')}`);
         if (unrenewable.has(id)) warn(`  renewal: will fail — ${unrenewable.get(id)} (see above)`);
+        if (issuanceBlocked.has(id)) warn('  not replaced — no ACME account could be chosen for its replacement (see above); the existing certificate is kept');
       }
     }
 

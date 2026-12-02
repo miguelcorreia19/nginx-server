@@ -205,7 +205,7 @@ Treat the backup volume like the private keys it holds: keep it off shared or wo
 1. **Certificates**, one at a time and validated first, as described below.
 2. **The ACME accounts those certificates renew with.** Certbot renews a certificate only with the account named in its renewal config (`account = …`); without it, renewal fails with *Account at /etc/letsencrypt/accounts/… does not exist*, however valid the certificate. On every start, each configured certificate that is installed gets that account back from the backup if it is missing. An account already present is never overwritten. The backup copy is only used if it is complete: all three files, valid content, no symbolic links. It is installed in one step with the modes above, so a failure leaves no partial account behind.
 
-Accounts that no installed certificate uses are **not** restored. Certbot cannot choose between several accounts of one ACME server non-interactively, so restoring an unused one could stop new certificates from being issued. A certificate that has to be requested anew — no usable backup, or its domains changed — uses the account already installed for that server. If none is installed, Certbot registers one, exactly as on a first start.
+Accounts that no installed certificate uses are **not** restored, so an account you stopped using does not come back. A certificate that has to be requested anew — no usable backup, or a new site — is requested with an account chosen as described in [Several ACME accounts for one server](#several-acme-accounts-for-one-server). If the server has no account yet, Certbot registers one, exactly as on a first start.
 
 Nothing registers a replacement account or accepts terms of service in place of a missing one. If a certificate's account cannot be restored, the certificate is still installed and served. Startup logs an error naming the account and adds `renewal: will fail` to that certificate's status line. See [troubleshooting](troubleshooting.md#renewal-fails-because-the-acme-account-is-missing).
 
@@ -232,11 +232,69 @@ docker exec <container> certbot show_account --account <account-id>      # add -
 
 Containers replaced under 4.0.0 to 5.1.4 restored their certificates but not their ACME account, so every renewal there failed. The backup itself still holds the account, because the backup has always included `accounts/`. Upgrading means starting a new container on the same backup volume, which restores the account automatically. You no longer need to copy `accounts/` by hand.
 
-If such a container had already issued a new certificate (a new site, or a domain change), it registered a second account for it. Both accounts are restored, because each renews its own certificates. Startup then warns that new certificates cannot be requested from that server until one account remains — see [troubleshooting](troubleshooting.md#new-certificates-fail-with-please-choose-an-account).
+If such a container had already issued a new certificate (a new site, or a domain change), it registered a second account for it. Both accounts are restored, because each renews its own certificates. Nothing needs to be consolidated or deleted: see [Several ACME accounts for one server](#several-acme-accounts-for-one-server).
 
 A certificate that expired while renewals were failing is not installed from the backup; it is requested again as on a first start.
 
 A backup that genuinely lacks the account — for example because someone removed `accounts/` from it — cannot be repaired from the certificate: the account key exists nowhere else. The certificate keeps being served until it expires. See [troubleshooting](troubleshooting.md#renewal-fails-because-the-acme-account-is-missing) for how to move it to a new account.
+
+### Several ACME accounts for one server
+
+An installation can hold more than one ACME account for the same server. The usual cause is a container replaced under 4.0.0–5.1.4: it had no account, so when it issued a certificate it registered a second one, and the backup has held both ever since. Since 5.1.5 a replacement restores every account an installed certificate renews with, so both come back, and startup says so (`2 ACME accounts are now installed for <server>`). This is valid state, and nothing needs to be consolidated, deleted or reissued.
+
+**Renewal is not affected.** Each certificate renews with the account recorded in its own renewal config (`/etc/letsencrypt/renewal/<site>.conf`, `account = …`). No setting described here changes a renewal config, and none is passed to `certbot renew`.
+
+**Requesting a certificate** — for a new site, or for a site whose certificate is restored from no backup — takes an account as follows. The server is the one the request actually goes to: Let's Encrypt production for `letsencrypt`, staging for `letsencrypt-staging`.
+
+| Accounts for that server | `"account"` in the site's entry | The certificate is requested with |
+|---|---|---|
+| none | — | no account: Certbot registers one, as on a first start |
+| exactly one | — | that account |
+| two or more | — | nothing: **no request is made** (see below) |
+| any | an account ID of that server | that account |
+| any | anything else | nothing: **no request is made**, and no other account is used in its place |
+
+An account of a different server is never used: a production account is never used for a staging site, nor the other way round. When several accounts exist, no choice is made by order, age or name.
+
+When a site's certificate is **replaced** — its domains changed, or it expired — the replacement keeps the account the current certificate renews with, whatever `"account"` says, as long as that account still exists for the same server. The decision is taken before the current certificate is deleted. If no account may be used, the current certificate is kept and stays served, and the site is reported as not replaced.
+
+A request that is not made is reported, and the rest of startup carries on. Other sites are served, and renewals stay scheduled:
+
+```text
+ERROR: Certificate new: 2 ACME accounts exist for https://acme-v02.api.letsencrypt.org/directory (<id-1>, <id-2>) and config.json does not say which one to use, so no certificate was requested. Set "account" on this entry to one of them.
+- new: not requested — no ACME account could be chosen (see above)
+```
+
+#### Choosing the account for new certificates
+
+Set `"account"` on the site's entry in `config.json` to the ID of the account its certificates should be requested with:
+
+```json
+"shop": {
+  "names": ["shop.example.com"],
+  "mode": "letsencrypt",
+  "email": "admin@example.com",
+  "account": "384619dec544b70532cdf52d7dd7bc81"
+}
+```
+
+The ID is the name of the account's directory, 32 lowercase hexadecimal characters. Find it by listing the accounts of the server. Only directory names are read; no account file is opened:
+
+```bash
+docker exec <container> ls /etc/letsencrypt/accounts/acme-v02.api.letsencrypt.org/directory/           # production
+docker exec <container> ls /etc/letsencrypt/accounts/acme-staging-v02.api.letsencrypt.org/directory/   # staging
+docker exec <container> grep -H '^account' /etc/letsencrypt/renewal/*.conf                             # which certificate uses which
+```
+
+A good choice is the account most of your certificates already renew with. The setting:
+
+- applies to that entry only, and only when a certificate is requested for it. It is ignored for renewal, and it never reissues an existing certificate: changing it later changes nothing until the site next needs a new certificate;
+- is checked at startup. A value that is not a well-formed account ID stops the container, like any other invalid `config.json` entry. A well-formed ID that does not exist for the site's server stops only that request, with a message naming the server and the IDs it does have;
+- persists across container replacement like the rest of `config.json`. The accounts themselves come back from the backup.
+
+Leave `"account"` out when the server has at most one account: the account is then chosen without it.
+
+The documented modes use Let's Encrypt's production and staging servers. Certbot also honours a `server` set in its own `cli.ini`. That is not a documented configuration of this image, but where it is used, requests follow it: the accounts of that server are the ones considered. Certbot then also ignores the `account` recorded in each renewal config when renewing, so several accounts for such a server cannot renew non-interactively. That is Certbot behaviour this image does not work around.
 
 ### How certificates are restored, and how the backup is kept current
 

@@ -50,6 +50,15 @@ jest.mock('../utils.js', () => ({
   configFiles: jest.fn(() => Promise.resolve()),
 }));
 
+// Account selection for issuance (issuance_account.js) is covered by its own
+// suites; here every request goes out as on a first start: no account exists
+// for the server yet, so none is passed and Certbot registers one.
+jest.mock('../letsencrypt/issuance_account.js', () => ({
+  selectIssuanceAccount: jest.fn(() => Promise.resolve({
+    ok: true, account: null, source: 'register', server: 'https://acme-v02.api.letsencrypt.org/directory',
+  })),
+}));
+
 jest.mock('../letsencrypt/manage_certs.js', () => ({
   createCert: jest.fn(() => Promise.resolve(true)),
   deleteCert: jest.fn(() => Promise.resolve(true)),
@@ -550,7 +559,7 @@ describe('suppression does not reach sites it should not', () => {
 
     await letsencryptMode();
 
-    expect(createCert).toHaveBeenCalledWith('A');
+    expect(createCert).toHaveBeenCalledWith('A', { account: null });
     expect(suppressionWarned()).toBe(false);
   });
 

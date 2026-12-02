@@ -2,6 +2,55 @@
 
 ## [Unreleased]
 
+## [5.1.6] — 2026-12-02
+
+Bug-fix release. Where an ACME server has several accounts — which 5.1.5 legitimately restores — new Let's Encrypt certificates can be requested again, with an account chosen explicitly. Renewals and existing certificates are unchanged.
+
+### Fixed
+
+- **New certificates were never requested when the ACME server had several accounts.** Since 5.1.5 a replacement container restores every account an installed certificate renews with. A container replaced under 4.0.0–5.1.4 that then issued a certificate had registered a second account, so its backup holds two, and both come back. Certificate requests ran `certbot certonly` without an account, and with two accounts for one server Certbot 5.10.0 cannot choose non-interactively: it stops with *Please choose an account* before contacting the CA. A new site was therefore never issued. Reproduced against the published 5.1.5 with a local ACME test server: two accounts, a certificate under each, both restored and renewed after a container replacement, then a third site fails with exactly that error. Existing certificates renewed normally throughout, because `certbot renew` uses the account recorded in each renewal config.
+- **A certificate whose domains changed could be lost.** Startup replaces such a certificate by deleting its lineage and requesting a new one. With several accounts the request failed after the deletion, leaving the site without a certificate. The account is now decided before anything is deleted. A replaced certificate keeps the account it already had. If no account may be used, the current certificate is kept and stays served.
+
+### Added
+
+- **`account` in a `config.json` entry** names the ACME account to request that site's certificate with, by its Certbot account ID: 32 lowercase hexadecimal characters, the account's directory name under `/etc/letsencrypt/accounts/<server>/`. It is optional and applies only when a certificate is requested. It is never passed to `certbot renew`, never rewrites a renewal config, and never reissues an existing certificate. A malformed value fails startup like any other invalid entry. A well-formed ID that does not exist for the site's ACME server stops only that site's request, with a message naming the server and its accounts. See [docs/letsencrypt.md → Several ACME accounts for one server](docs/letsencrypt.md#several-acme-accounts-for-one-server).
+
+### Changed
+
+- **Every certificate request now chooses its account explicitly** (`--account`). The choice is made for the ACME server the request actually goes to: production for `letsencrypt`, staging for `letsencrypt-staging`, or a `server` set in a Certbot `cli.ini`. It applies Certbot's own precedence, which `js/letsencrypt/certbot_account.py` obtains from Certbot's parser. The rules:
+  - a replaced certificate keeps its own account;
+  - otherwise the account `config.json` names is used, and never another one in its place;
+  - otherwise the server's only account is used;
+  - with no account, Certbot registers one, as on a first start;
+  - with several accounts and none named, no request is made, and startup reports why and which setting chooses.
+
+  An account of another server is never used, and no choice is ever made by order, age or name. Installations with at most one account per server behave as before and need no configuration.
+- A request that is not made is an error for that site only. The site's status line says `not requested — no ACME account could be chosen`, or `not replaced` for an existing certificate. Every other site is served, backups are written, and renewals stay scheduled. The 5.1.5 startup warning about several accounts now points to the `account` setting instead of saying that issuance is impossible.
+
+### Security
+
+- Account IDs are validated at startup and again immediately before Certbot runs, and are passed as their own argument. No other value can reach `--account`. The account probe is read-only: it registers nothing, writes nothing and contacts no CA. It reports an unloadable account by exception type only, never by file contents.
+- No account is created, deleted, consolidated or replaced to resolve the ambiguity, and no renewal config is modified. The 5.1.5 account restore is unchanged.
+- **No package changes, and no new findings.** Rebuilt with `--pull --no-cache` from the unchanged base (`nginx:1.31.10-alpine3.24`), the image has the same 148 Alpine packages as 5.1.5 on both architectures, with no pending updates. nginx 1.31.10, Alpine 3.24.4, Certbot `5.10.0-r0`, Node.js 24.22.3, Python 3.14.10 and OpenSSL 3.5.10 are unchanged, and no dependency was added. Scanned before publication on both architectures with Trivy 0.76.2 and the vulnerability database of 2026-12-02 19:16 UTC: no CRITICAL finding, all 36 Python distributions analysed, and within the scan policy. The residual findings are those of 5.1.5: five HIGH, in `py3-cryptography` (CVE-2026-69247, CVE-2026-69249, GHSA-537c-gmf6-5ccf) and `py3-urllib3` (CVE-2026-97687, CVE-2026-97689), with no Alpine build that fixes them; three MEDIUM and one LOW; and nginx.org's unfixed CVE-2009-4487. Their triage is unchanged: [docs/architecture.md → Known scanner findings](docs/architecture.md#known-scanner-findings-in-the-released-image).
+
+### Known limitations
+
+- A `server` set in Certbot's own `cli.ini` (a custom ACME server) is not a documented configuration of this image. Requests follow it, but Certbot then also ignores the account recorded in each renewal config when renewing, so several accounts for such a server cannot renew non-interactively. That is Certbot behaviour, not changed here.
+- Accounts from Let's Encrypt's retired ACMEv1 endpoint, which Certbot links into the v2 directory on first use, are not considered when choosing. This image has never created such accounts.
+
+### Internal
+
+- `js/tests/issuance-account.test.js` (34 tests) covers the selection rules: zero, one and several accounts, a configured account that exists, is missing, belongs to another server or cannot be loaded, replaced lineages of the same and of another server, unusable account data, production and staging, and repeated runs. It also covers the probe's interface and what reaches Certbot: the chosen account as its own argument, and options, paths, shell syntax and malformed IDs refused before Certbot runs. `js/tests/issuance-account-handler.test.js` (9 tests) pins the step in startup: after the 5.1.5 account restore, only for real requests, before deletion when a certificate is replaced, a refused request keeping the current certificate in service, and recovery on the next start. `js/tests/validate.test.js` covers the new field.
+- `tests/integration/letsencrypt-account-restore.sh` now runs, against Pebble:
+  - two accounts with a certificate under each, a container replacement, a new site refused without `account` and issued with it, its renewal config recording that account;
+  - a later `account` change that reissues nothing, renewal of all certificates each with its own account, a certificate whose domains change replaced with its own account, and a second replacement;
+  - with one account, a new site issued with it automatically;
+  - account selection checked offline against the image's own Certbot: production, staging and a custom server, a staging/custom-server conflict, unloadable accounts, no account data printed and no side effects.
+
+  Renewal runs without a `server` in `cli.ini`, so Certbot uses each renewal config's account as in production, and no account is ever passed to a renewal. Against 5.1.5 the test fails where the new site should be issued with the configured account (*Please choose an account*).
+- The Dockerfile comment on the Certbot pin now names the account probe as a second reason the pin is load-bearing. No build instruction changed.
+- `js/package.json` and `js/package-lock.json` report `5.1.6`.
+
 ## [5.1.5] — 2026-12-02
 
 Bug-fix release. A container that restores its Let's Encrypt certificates from `CERTBOT_BACKUP_PATH` now also restores the ACME account they renew with, so the restored certificates keep renewing. This had been broken since 4.0.0.

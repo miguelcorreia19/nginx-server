@@ -55,6 +55,15 @@ jest.mock('../utils.js', () => ({
   configFiles: jest.fn(() => Promise.resolve()),
 }));
 
+// Account selection for issuance (issuance_account.js) is covered by its own
+// suites; here every request goes out as on a first start: no account exists
+// for the server yet, so none is passed and Certbot registers one.
+jest.mock('../letsencrypt/issuance_account.js', () => ({
+  selectIssuanceAccount: jest.fn(() => Promise.resolve({
+    ok: true, account: null, source: 'register', server: 'https://acme-v02.api.letsencrypt.org/directory',
+  })),
+}));
+
 jest.mock('../letsencrypt/manage_certs.js', () => ({
   createCert: jest.fn(),
   deleteCert: jest.fn(() => Promise.resolve(true)),
@@ -229,17 +238,18 @@ describe('reporting', () => {
 
     await letsencryptMode();
 
-    expect(createCert).toHaveBeenCalledWith('main');
+    expect(createCert).toHaveBeenCalledWith('main', { account: null });
     expect(logged(warnSpy, /Automatic renewal will fail/)).toBe(false);
   });
 
-  it('warns that new certificates cannot be issued when a server now has several accounts', async () => {
+  it('warns that new certificates from a server with several accounts need an explicit account', async () => {
     servedMain();
     restoreLineageAccounts.mockReturnValue(accounts([account('restored')], { ambiguous: [{ server: SERVER, count: 2 }] }));
 
     await letsencryptMode();
 
-    expect(logged(warnSpy, new RegExp(`2 ACME accounts are now installed for ${SERVER}.*Please choose an account`))).toBe(true);
+    expect(logged(warnSpy, new RegExp(`2 ACME accounts are now installed for ${SERVER}\\. Each certificate keeps renewing with its own account\\. ` +
+      'A new certificate from this server is requested only for a config.json entry that names its account \\("account"\\)'))).toBe(true);
   });
 
   it('warns about a renewal config that does not name its account', async () => {

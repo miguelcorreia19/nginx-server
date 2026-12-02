@@ -62,10 +62,11 @@ jobs:
 
   # Let's Encrypt end to end against a local ACME test server (Pebble) on an
   # internal Docker network — never Let's Encrypt itself. Issues certificates,
-  # replaces the container on the same backup volume, and renews the restored
-  # certificates with their restored ACME accounts through certbot_renew.sh.
+  # replaces the container on the same backup volume, renews the restored
+  # certificates with their restored ACME accounts through certbot_renew.sh,
+  # and requests new certificates with the right account when several exist.
   letsencrypt-account-restore:
-    name: Docker integration (Let's Encrypt account restore)
+    name: Docker integration (Let's Encrypt accounts)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

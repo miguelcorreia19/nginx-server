@@ -18,8 +18,11 @@
 # certbot=5.10.0-r0 is the one exact pin that is load-bearing for the
 # application rather than for tidiness: js/letsencrypt/utils.js parses
 # `certbot certificates` output, and Certbot (since 5.6) labels a certificate's
-# domain list `Identifiers:`. Bumping it means validating that contract against
-# the real binary and the certificate test suite first.
+# domain list `Identifiers:`; js/letsencrypt/certbot_account.py calls Certbot's
+# internal argument parser and account storage to choose the ACME account a
+# certificate is requested with. Bumping it means validating both contracts
+# against the real binary and the certificate test suites first, including
+# tests/integration/letsencrypt-account-restore.sh.
 #
 # Full rationale: docs/architecture.md -> Runtime Versioning and Rebuilds.
 #

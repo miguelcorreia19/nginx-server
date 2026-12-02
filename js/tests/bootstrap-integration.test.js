@@ -53,6 +53,15 @@ jest.mock('../utils.js', () => ({
   configFiles: jest.fn(() => Promise.resolve()),
 }));
 
+// Account selection for issuance (issuance_account.js) is covered by its own
+// suites; here every request goes out as on a first start: no account exists
+// for the server yet, so none is passed and Certbot registers one.
+jest.mock('../letsencrypt/issuance_account.js', () => ({
+  selectIssuanceAccount: jest.fn(() => Promise.resolve({
+    ok: true, account: null, source: 'register', server: 'https://acme-v02.api.letsencrypt.org/directory',
+  })),
+}));
+
 jest.mock('../letsencrypt/manage_certs.js', () => ({
   createCert: jest.fn(() => Promise.resolve(true)),
   deleteCert: jest.fn(() => Promise.resolve(true)),
@@ -251,7 +260,7 @@ describe('a locally absent site without a usable backup issues normally', () => 
       await letsencryptMode();
 
       expect(bootstrapLineageFromBackup).not.toHaveBeenCalled();
-      expect(createCert).toHaveBeenCalledWith('A');
+      expect(createCert).toHaveBeenCalledWith('A', { account: null });
       expect(logged(logSpy, new RegExp(reason))).toBe(true);
     });
 
@@ -263,7 +272,7 @@ describe('a locally absent site without a usable backup issues normally', () => 
 
     expect(validateBackupLineage).not.toHaveBeenCalled();
     expect(bootstrapLineageFromBackup).not.toHaveBeenCalled();
-    expect(createCert).toHaveBeenCalledWith('A');
+    expect(createCert).toHaveBeenCalledWith('A', { account: null });
   });
 
   it('still issues when the transaction rolls itself back', async () => {
@@ -274,7 +283,7 @@ describe('a locally absent site without a usable backup issues normally', () => 
     await letsencryptMode();
 
     // The slot is empty again, so this is simply a new site.
-    expect(createCert).toHaveBeenCalledWith('A');
+    expect(createCert).toHaveBeenCalledWith('A', { account: null });
   });
 
   it('does not issue when the failed transaction left the slot occupied', async () => {
@@ -302,7 +311,7 @@ describe('a locally absent site without a usable backup issues normally', () => 
 
     expect(txn.rollback).toHaveBeenCalled();
     expect(txn.finalize).not.toHaveBeenCalled();
-    expect(createCert).toHaveBeenCalledWith('A');
+    expect(createCert).toHaveBeenCalledWith('A', { account: null });
   });
 
   it('does not issue when that rollback also fails', async () => {

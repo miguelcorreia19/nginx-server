@@ -1,15 +1,19 @@
 const fs = require("fs");
 const path = require("path");
 const { commandSafe } = require("../utils.js");
+const { validateAccountId } = require("../validate.js");
 
 const { createLogger } = require("../logger.js");
 const { warn, error } = createLogger("letsencrypt");
 
-exports.createCert = async (id) => {
+// The `certbot certonly` arguments for requesting certificate `id`, without the
+// account. Shared with issuance_account.js, which hands exactly these to
+// Certbot's own parser to learn which ACME server the request would go to.
+const certonlyArgs = (id) => {
   const certs = require("../config.json");
 
   const { names, email, mode } = certs[id];
-  const args = [
+  return [
     'certonly',
     ...(mode === 'letsencrypt-staging' ? ['--staging'] : []),
     '--expand', '--verbose', '--noninteractive', '--standalone', '--agree-tos',
@@ -17,6 +21,28 @@ exports.createCert = async (id) => {
     '--email', email || process.env.CERTBOT_EMAIL,
     ...names.flatMap(name => ['-d', name]),
   ];
+};
+
+exports.certonlyArgs = certonlyArgs;
+
+// Request certificate `id`. With `account`, Certbot uses exactly that account
+// (chosen by issuance_account.js); without it, there is no account for the
+// server yet and Certbot registers one, as on a first start.
+exports.createCert = async (id, { account } = {}) => {
+  const certs = require("../config.json");
+  const { names } = certs[id];
+
+  // Checked again at the last point before the value reaches Certbot, so
+  // nothing but an account ID can ever be passed as `--account`.
+  if (account !== undefined && account !== null) {
+    try {
+      validateAccountId(account);
+    } catch (err) {
+      error(`Certificate creation refused for "${id}": ${err.message}`);
+      return false;
+    }
+  }
+  const args = [...certonlyArgs(id), ...(account ? ['--account', account] : [])];
 
   try {
     await commandSafe('certbot', args);

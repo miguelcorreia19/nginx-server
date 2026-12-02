@@ -80,7 +80,7 @@ tests/integration/dynamic-upstream-dns.sh
 NGINX_SERVER_IMAGE=nginx-server tests/integration/dynamic-upstream-dns.sh
 ```
 
-Let's Encrypt integration test — needs Docker only. It runs a local ACME test server (Pebble) on an internal Docker network, so it never contacts Let's Encrypt. It issues certificates, replaces the container on the same backup volume, and proves that the replacement restores both the certificates and their ACME accounts and renews them through `certbot_renew.sh`, with one account and with two. It also covers a backup that lacks its account. It takes about four minutes, because Certbot only renews a certificate that is actually due:
+Let's Encrypt integration test — needs Docker only. It runs a local ACME test server (Pebble) on an internal Docker network, so it never contacts Let's Encrypt. It issues certificates, replaces the container on the same backup volume, and proves that the replacement restores both the certificates and their ACME accounts and renews them through `certbot_renew.sh`, with one account and with two. With two accounts it also proves that a new certificate is requested only with the account `config.json` names, and that a replaced certificate keeps its own. It also covers a backup that lacks its account, and checks account selection offline against the image's own Certbot. It takes about five minutes, because Certbot only renews a certificate that is actually due:
 
 ```bash
 tests/integration/letsencrypt-account-restore.sh
@@ -98,6 +98,7 @@ The test suite covers:
 - Nginx config validation behavior
 - Certbot renewal locking, restore, and failure paths
 - ACME account backup and restoration: referenced accounts only, Certbot's modes, no symbolic links followed, incomplete or corrupt backups refused, interrupted restores discarded
+- ACME account selection for new certificates: the server Certbot will use, one account used automatically, several never guessed between, a configured `account` used or the request refused, replaced certificates keeping their account
 - Healthcheck behavior
 - Fail2ban config generation, gating, and tuning validation
 - Logging format and severity correctness

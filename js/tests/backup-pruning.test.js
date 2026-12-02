@@ -41,6 +41,15 @@ jest.mock('../utils.js', () => ({
   configFiles: jest.fn(() => Promise.resolve()),
 }));
 
+// Account selection for issuance (issuance_account.js) is covered by its own
+// suites; here every request goes out as on a first start: no account exists
+// for the server yet, so none is passed and Certbot registers one.
+jest.mock('../letsencrypt/issuance_account.js', () => ({
+  selectIssuanceAccount: jest.fn(() => Promise.resolve({
+    ok: true, account: null, source: 'register', server: 'https://acme-v02.api.letsencrypt.org/directory',
+  })),
+}));
+
 jest.mock('../letsencrypt/manage_certs.js', () => ({
   createCert: jest.fn(() => Promise.resolve(true)),
   deleteCert: jest.fn(() => Promise.resolve(true)),
@@ -357,7 +366,7 @@ describe('startup cleanup prunes the backup of removed sites', () => {
     await letsencryptMode();
 
     expect(deleteCert).toHaveBeenCalledWith('main');
-    expect(createCert).toHaveBeenCalledWith('main');
+    expect(createCert).toHaveBeenCalledWith('main', { account: null });
     expect(lineagePresent(backup, 'main').archive).toBe(true);
   });
 });
@@ -437,7 +446,7 @@ describe('a removed site cannot be silently restored later', () => {
 
     expect(logged(logSpy, /valid backup found/)).toBe(false);
     expect(logged(logSpy, /installed from the Certbot backup/)).toBe(false);
-    expect(createCert).toHaveBeenCalledWith('main');
+    expect(createCert).toHaveBeenCalledWith('main', { account: null });
   });
 });
 
@@ -725,7 +734,7 @@ describe('upgrading from a release that did not prune', () => {
 
     expect(logged(logSpy, /valid backup found/)).toBe(false);
     expect(logged(logSpy, /installed from the Certbot backup/)).toBe(false);
-    expect(createCert).toHaveBeenCalledWith('main');
+    expect(createCert).toHaveBeenCalledWith('main', { account: null });
   });
 });
 

@@ -511,3 +511,38 @@ describe("validateConfigEntry — Let's Encrypt requires a usable email source",
     })).not.toThrow();
   });
 });
+
+describe('validateConfigEntry — "account" selects the ACME account for new certificates', () => {
+  const entry = (account) => ({ mode: 'letsencrypt', names: ['example.com'], email: 'ops@example.com', account });
+
+  it('is optional: an entry without it is valid, exactly as before', () => {
+    expect(() => validateConfigEntry('mysite', { mode: 'letsencrypt', names: ['example.com'], email: 'ops@example.com' })).not.toThrow();
+  });
+
+  it('accepts a Certbot account ID', () => {
+    expect(() => validateConfigEntry('mysite', entry('384619dec544b70532cdf52d7dd7bc81'))).not.toThrow();
+    expect(() => validateConfigEntry('mysite', { ...entry('384619dec544b70532cdf52d7dd7bc81'), mode: 'letsencrypt-staging' })).not.toThrow();
+  });
+
+  it.each([
+    ['an empty string', ''],
+    ['null', null],
+    ['a number', 42],
+    ['uppercase hex', '384619DEC544B70532CDF52D7DD7BC81'],
+    ['31 characters', '384619dec544b70532cdf52d7dd7bc8'],
+    ['33 characters', '384619dec544b70532cdf52d7dd7bc811'],
+    ['a path', '../accounts/acme-v02.api.letsencrypt.org/directory/x'],
+    ['an option', '--server=https://evil.example/directory'],
+    ['shell syntax', '384619dec544b70532cdf52d7dd7bc81; id'],
+    ['surrounding whitespace', ' 384619dec544b70532cdf52d7dd7bc81'],
+  ])('rejects %s, naming the entry and the expected form', (_label, value) => {
+    expect(() => validateConfigEntry('mysite', entry(value)))
+      .toThrow(/^Entry "mysite": account ".*" is invalid: must be a Certbot ACME account ID — 32 lowercase hexadecimal characters/);
+  });
+
+  it('exports the same check for the last point before Certbot', () => {
+    const { validateAccountId } = require('../validate.js');
+    expect(() => validateAccountId('384619dec544b70532cdf52d7dd7bc81')).not.toThrow();
+    expect(() => validateAccountId('-a')).toThrow(/is invalid/);
+  });
+});

@@ -79,6 +79,21 @@ const validateEmail = (email) => {
   }
 };
 
+// An ACME account ID as Certbot names it: the 32-character lowercase hex MD5
+// of the account key (the directory name under /etc/letsencrypt/accounts/…).
+// Exactly that shape, so the value can never be a path, an option or anything
+// a shell would interpret.
+const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/;
+
+const validateAccountId = (account, fieldName = 'account') => {
+  if (typeof account !== 'string' || !ACCOUNT_ID_RE.test(account)) {
+    throw new Error(
+      `${fieldName} "${account}" is invalid: must be a Certbot ACME account ID — 32 lowercase hexadecimal characters, ` +
+      `as listed under /etc/letsencrypt/accounts/<server>/`
+    );
+  }
+};
+
 const validateCronExpression = (cron) => {
   if (typeof cron !== 'string') {
     throw new Error('Cron expression must be a string');
@@ -226,6 +241,16 @@ const validateConfigEntry = (id, entry, certbotEmailFallback) => {
     }
   }
 
+  // Optional: the ACME account to request this site's certificate with when
+  // several accounts exist for its server (see js/letsencrypt/
+  // issuance_account.js). Only its shape is checked here; whether that account
+  // exists on the right server is decided when a certificate is requested.
+  // Present means set: an empty or non-string value is rejected rather than
+  // read as "no preference".
+  if (entry.account !== undefined) {
+    validateAccountId(entry.account, `Entry "${id}": account`);
+  }
+
   if (mode === 'custom') {
     if (entry.cert_file === undefined) {
       throw new Error(`Entry "${id}": mode "custom" requires "cert_file"`);
@@ -248,6 +273,7 @@ module.exports = {
   validateDomain,
   validateCertFilename,
   validateEmail,
+  validateAccountId,
   validateCronExpression,
   validatePositiveInt,
   validateIgnoreIp,

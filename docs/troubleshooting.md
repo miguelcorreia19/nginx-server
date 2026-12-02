@@ -351,28 +351,28 @@ WARNING:   renewal: will fail — ACME account <account-id> is missing (see abov
   docker restart <container>                                                   # exports the new certificate and updates the backup
   ```
 
-  If the command stops with *Please choose an account*, see the next entry.
+  If that server has several accounts, Certbot stops with *Please choose an account*: add `--account <id>` with the account the certificate should move to (see [Several ACME accounts for one server](letsencrypt.md#several-acme-accounts-for-one-server)).
+
+### A new certificate is not requested: ACME account not selected
+
+```text
+ERROR: Certificate new: 2 ACME accounts exist for https://acme-v02.api.letsencrypt.org/directory (<id-1>, <id-2>) and config.json does not say which one to use, so no certificate was requested. Set "account" on this entry to one of them.
+- new: not requested — no ACME account could be chosen (see above)
+```
+
+The site's ACME server has more than one account, so the image will not pick one: no request was made, and no account was created or changed. Existing certificates keep renewing, each with its own account. To request the certificate, set `"account"` on that entry to one of the listed IDs and restart. [Several ACME accounts for one server](letsencrypt.md#several-acme-accounts-for-one-server) explains how to pick one, and why there can be several.
+
+```text
+ERROR: Certificate new: config.json selects ACME account <id>, but no such account exists for <server>. No other account is used in its place. Usable accounts for <server>: <ids>.
+```
+
+The configured account does not exist on the server this site's certificate is requested from. Variants of the message say instead that it *belongs to a different ACME server*, for example a production account on a `letsencrypt-staging` site, or that it *cannot be loaded*, meaning its files are damaged. Set `"account"` to one of the listed IDs, or remove it if the server has at most one account.
+
+For a site whose certificate is being **replaced** (its domains changed), the same messages mean that its current account could not be used either. The current certificate is then kept and still served, and the status line says `not replaced`.
 
 ### New certificates fail with "Please choose an account"
 
-```
-Certificate creation failed for "<site>" …: Missing command line flag or config entry for this setting:
-Please choose an account
-```
-
-More than one ACME account is installed for that server, and Certbot cannot pick one without asking. Startup warns about this when it restores the accounts: `2 ACME accounts are now installed for <server>`. The usual cause is a container replaced under 4.0.0–5.1.4: it had no account, so it registered a second one when it issued a certificate. The backup then holds both, and each is restored because certificates still renew with it.
-
-Existing certificates are not affected — each renews with its own account. To issue new ones again, move every certificate to the account you keep, then deactivate the other:
-
-```bash
-docker exec <container> grep -H '^account' /etc/letsencrypt/renewal/*.conf       # which certificate uses which account
-docker exec <container> certbot certonly --cert-name <site> -d <name> [-d <name> ...] \
-    --webroot -w /var/www/certbot --force-renewal --account <account-to-keep>      # for each certificate on the other account
-docker exec <container> certbot unregister --account <other-account>               # deactivates it at the CA and removes it here
-docker restart <container>
-```
-
-The backup may still hold a copy of the deactivated account. It is not restored again, because no certificate uses it any more.
+This is how 5.1.5 and earlier report the situation above: `certbot certonly` stops with *Please choose an account* because the server has several ACME accounts. On those releases a certificate whose domains changed was also deleted before its replacement failed. Upgrade, then set `"account"` as described above. Moving certificates onto one account, or deleting one, is not necessary.
 
 ### Renewal not running
 

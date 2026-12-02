@@ -15,6 +15,7 @@ The service reads a JSON file mounted at `/home/config.json`. Each top-level key
 | `names` | List of domain names for the server block | all modes | — |
 | `mode` | `http`, `letsencrypt`, `letsencrypt-staging`, or `custom` | all | `letsencrypt` |
 | `email` | Email for Let's Encrypt notifications | `letsencrypt`, `letsencrypt-staging` | value of `CERTBOT_EMAIL` env var |
+| `account` | ACME account ID to request this site's certificate with, when its server has several accounts. Never affects renewal — see [Several ACME accounts for one server](letsencrypt.md#several-acme-accounts-for-one-server) | optional, `letsencrypt`, `letsencrypt-staging` | — (the server's only account, or Certbot registers one) |
 | `http_redirect` | Redirect HTTP → HTTPS | `letsencrypt`, `custom` | `true` |
 | `cert_file` | Certificate filename in `CUSTOM_CERTS_PATH` | `custom` | — |
 | `privkey_file` | Private key filename in `CUSTOM_CERTS_PATH` | `custom` | — |
@@ -34,6 +35,7 @@ Rules enforced at startup:
 - A wildcard name combined with `letsencrypt`/`letsencrypt-staging` is fatal (see the note above).
 - `mode: "custom"` requires both `cert_file` and `privkey_file`.
 - `mode: "letsencrypt"`/`"letsencrypt-staging"` requires a usable email — the entry's `email`, or the `CERTBOT_EMAIL` environment variable.
+- `account`, if set, must be a Certbot ACME account ID: 32 lowercase hexadecimal characters. Whether that account exists for the site's server is checked when its certificate is requested, and a missing one stops only that request.
 
 This validation checks the *shape* of `config.json` only — see [Filesystem preflight](#filesystem-preflight-production) below for the local-file checks that run next, in production.
 

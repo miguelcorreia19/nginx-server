@@ -51,6 +51,15 @@ jest.mock('../utils.js', () => ({
   configFiles: jest.fn(() => Promise.resolve()),
 }));
 
+// Account selection for issuance (issuance_account.js) is covered by its own
+// suites; here every request goes out as on a first start: no account exists
+// for the server yet, so none is passed and Certbot registers one.
+jest.mock('../letsencrypt/issuance_account.js', () => ({
+  selectIssuanceAccount: jest.fn(() => Promise.resolve({
+    ok: true, account: null, source: 'register', server: 'https://acme-v02.api.letsencrypt.org/directory',
+  })),
+}));
+
 jest.mock('../letsencrypt/manage_certs.js', () => ({
   createCert: jest.fn(() => Promise.resolve(true)),
   deleteCert: jest.fn(() => Promise.resolve(true)),
@@ -446,7 +455,7 @@ describe('letsencrypt handler — the fast path requires zero configured entries
     await letsencryptMode();
 
     expect(parseCerts).toHaveBeenCalled();
-    expect(createCert).toHaveBeenCalledWith('A');
+    expect(createCert).toHaveBeenCalledWith('A', { account: null });
   });
 
   it('never skips when a letsencrypt-staging entry is configured', async () => {
@@ -457,7 +466,7 @@ describe('letsencrypt handler — the fast path requires zero configured entries
     await letsencryptMode();
 
     expect(parseCerts).toHaveBeenCalled();
-    expect(createCert).toHaveBeenCalledWith('S');
+    expect(createCert).toHaveBeenCalledWith('S', { account: null });
   });
 
   it('does skip when the only entries are non-LE modes', async () => {
