@@ -68,6 +68,8 @@ bash -n reload.sh
 bash -n certbot_renew.sh
 bash -n fail2ban.sh
 bash -n generate-release-notes.sh
+bash -n tests/integration/dynamic-upstream-dns.sh
+bash -n tests/integration/letsencrypt-account-restore.sh
 ```
 
 Docker integration test — needs Docker and `curl`. It builds the image, then proves on a real Docker network that a proxied backend recreated under a new IP is reached again through DNS re-resolution alone, with no nginx reload or restart:
@@ -78,13 +80,24 @@ tests/integration/dynamic-upstream-dns.sh
 NGINX_SERVER_IMAGE=nginx-server tests/integration/dynamic-upstream-dns.sh
 ```
 
-The Jest suite, these syntax checks and the Docker integration test all run automatically in CI (`.github/workflows/test.yml`) on every push and pull request to `main`; running them locally first catches failures before CI does. The Docker test is a separate CI job, so the fast checks stay fast.
+Let's Encrypt integration test — needs Docker only. It runs a local ACME test server (Pebble) on an internal Docker network, so it never contacts Let's Encrypt. It issues certificates, replaces the container on the same backup volume, and proves that the replacement restores both the certificates and their ACME accounts and renews them through `certbot_renew.sh`, with one account and with two. It also covers a backup that lacks its account. It takes about four minutes, because Certbot only renews a certificate that is actually due:
+
+```bash
+tests/integration/letsencrypt-account-restore.sh
+# against an image you already built; ORIGINAL_IMAGE writes the first backup (e.g. an older release):
+NGINX_SERVER_IMAGE=nginx-server ORIGINAL_IMAGE=miguelcorreia19/nginx-server:5.1.4 tests/integration/letsencrypt-account-restore.sh
+# emulated platforms are slower; give the certificates a longer lifetime:
+PLATFORM=linux/amd64 CERT_VALIDITY=300 tests/integration/letsencrypt-account-restore.sh
+```
+
+The Jest suite, these syntax checks and both Docker integration tests all run automatically in CI (`.github/workflows/test.yml`) on every push and pull request to `main`; running them locally first catches failures before CI does. The Docker tests are separate CI jobs, so the fast checks stay fast.
 
 The test suite covers:
 - Config generation for all four SSL modes
 - Environment variable validation
 - Nginx config validation behavior
 - Certbot renewal locking, restore, and failure paths
+- ACME account backup and restoration: referenced accounts only, Certbot's modes, no symbolic links followed, incomplete or corrupt backups refused, interrupted restores discarded
 - Healthcheck behavior
 - Fail2ban config generation, gating, and tuning validation
 - Logging format and severity correctness

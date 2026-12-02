@@ -2,6 +2,49 @@
 
 ## [Unreleased]
 
+## [5.1.5] — 2026-12-02
+
+Bug-fix release. A container that restores its Let's Encrypt certificates from `CERTBOT_BACKUP_PATH` now also restores the ACME account they renew with, so the restored certificates keep renewing. This had been broken since 4.0.0.
+
+### Fixed
+
+- **Renewal after a container replacement.** Since 4.0.0, a new container started on an existing backup volume installed each certificate from the backup, but not the ACME account that certificate's renewal config names (`account = …`). That account lives in `accounts/<server>/<account-id>/`, which the backup has always held. Certificates were served normally, but every renewal failed with `Account at /etc/letsencrypt/accounts/…/<account-id> does not exist`. That error came from the cron renewal `certbot_renew.sh` runs, and also from manual runs, where test setups that set the ACME server themselves instead saw *You must agree in order to register with the ACME server*. Left alone, the certificates expired. The bulk restore of releases before 4.0.0 copied `accounts/` along with everything else; its per-certificate replacement installed only `renewal/`, `live/` and `archive/`.
+
+  Startup now checks every installed, configured certificate after recovering certificates from the backup and before requesting any new one. It restores the account the certificate renews with when that account is missing. This is a new step, `js/letsencrypt/restore_accounts.js`; certificate validation, recovery and the backup format are unchanged. Reproduced against a local ACME test server with 5.1.4 on `linux/amd64` and `linux/arm64`: renewal fails in the replacement container with the error above, and succeeds once only the account directory is added. With this release, the replacement container renews its restored certificates into their existing lineages with their original account, nginx reloads onto them, and the backup records them.
+- **Existing backups work as they are.** Backups written by 4.0.0–5.1.4 (and earlier) already contain `accounts/`, so upgrading — which means starting a new container on the same volume — brings the account back on the first start. That includes containers whose renewals have been failing since an earlier replacement. The manual `cp -a /home/letsencrypt/accounts /etc/letsencrypt/` workaround documented for 5.1.3 and 5.1.4 is no longer needed.
+- **Only the accounts installed certificates use are restored**, and each one only if it is missing locally; an existing account is never overwritten. Restoring more would be harmful: verified with Certbot 5.10, `certbot certonly` cannot choose between two accounts of one ACME server non-interactively ("Please choose an account"), so an extra account in the backup could stop new certificates from being issued. A certificate requested in a replacement container therefore reuses the restored account instead of registering another one.
+
+### Security
+
+- **Account keys keep their protection.** A restored account gets Certbot's own modes, whatever the backup copy had: directories `0700`, `private_key.json` `0400`, `regr.json` and `meta.json` `0644`, owned by root. Only those three files are copied. The backup copy is read without following any symbolic link, and is refused unless every file is a regular file with valid JSON of the expected shape (the key must hold a private JWK). Refusals and errors name paths only, never file contents. The account is staged in a private directory outside `accounts/` and installed with a single rename, so a failure or crash never leaves a partial account where Certbot looks. A staged copy left by a crash is removed on the next start. Server URLs and account IDs from renewal configs are validated before they are used to build paths.
+- **Nothing is registered or accepted in place of a missing account.** If an account cannot be restored — the backup lacks it, its copy is incomplete or corrupt, or `CERTBOT_BACKUP` is off — the certificate stays installed and served. Startup logs an error naming the account and the reason, and adds `renewal: will fail` to that certificate's status line. No new account is registered and no terms of service are accepted on the operator's behalf.
+- **No package changes, and no new findings.** Rebuilt with `--pull --no-cache` from the unchanged Dockerfile and base (`nginx:1.31.10-alpine3.24`), the image has the same 148 Alpine packages as 5.1.4 on both architectures; Alpine 3.24 has published no update for them since. nginx 1.31.10, Alpine 3.24.4, Certbot `5.10.0-r0` (on `py3-acme` 5.6.0-r0), Node.js 24.22.3, Python 3.14.10, OpenSSL 3.5.10 and BusyBox 1.37.0-r32 are unchanged. Scanned before publication on both architectures, Trivy 0.76.2 found no CRITICAL finding, and all 36 Python distributions Alpine installs were analysed; the image is within the scan policy. The residual findings are those of 5.1.4: five HIGH, in `py3-cryptography` (CVE-2026-69247, CVE-2026-69249, GHSA-537c-gmf6-5ccf) and `py3-urllib3` (CVE-2026-97687, CVE-2026-97689), with no Alpine build that fixes them; three MEDIUM and one LOW; and nginx.org's unfixed CVE-2009-4487. Their triage is unchanged: [docs/architecture.md → Known scanner findings](docs/architecture.md#known-scanner-findings-in-the-released-image).
+
+### Known limitations
+
+- **A backup without the account cannot be repaired from the certificate.** The account key exists only in `accounts/`. Such a certificate is served until it expires. To move it to a new account, reissue it into the same lineage with `certbot certonly … --force-renewal --agree-tos` and restart the container: [docs/troubleshooting.md → Renewal fails because the ACME account is missing](docs/troubleshooting.md#renewal-fails-because-the-acme-account-is-missing).
+- **Two accounts for one server.** A container replaced under 4.0.0–5.1.4 that then issued a certificate registered a second account, and its backup holds both. Both are restored, because each renews its own certificates. Until the certificates are moved onto one account, Certbot cannot issue new certificates for that server; startup warns about this. See [docs/troubleshooting.md → New certificates fail with "Please choose an account"](docs/troubleshooting.md#new-certificates-fail-with-please-choose-an-account).
+- A certificate that expired while its renewals were failing is not restored; it is requested again as on a first start. If no other certificate brought the account back, that request registers a new account, as it always has.
+
+### Internal
+
+- `js/tests/restore-accounts.test.js` (58 tests, real files and symlinks) covers the restore itself:
+  - restoring a referenced account, modes and ownership, and a backup→restore round trip through `backupCertbotState`;
+  - several certificates on one account, several accounts, production and staging apart, unreferenced accounts left alone;
+  - an existing account never overwritten, idempotence;
+  - missing, incomplete, corrupt and truncated backup copies, a backup with no accounts at all, `CERTBOT_BACKUP` off;
+  - symbolic links in the backup and in `/etc/letsencrypt`, unsupported server URLs and account IDs, injected install failures, interrupted restores.
+- `js/tests/account-restore-handler.test.js` pins the step's place in startup (after recovery, before issuance), and that a certificate without its account is reported, still served, and never reissued for it.
+- `tests/integration/letsencrypt-account-restore.sh`, a new CI job, runs the whole lifecycle against a local ACME test server (Pebble 2.10.3, pinned by digest) on an internal Docker network, without Let's Encrypt or the internet:
+  - issue certificates, back up, remove the container, start a replacement on the same volume;
+  - restore the certificates and accounts, renew through `certbot_renew.sh` once due, and check the reload, the served certificate, the healthcheck and the backup;
+  - replace the container again;
+  - start a replacement on a backup without the account.
+
+  It covers one account and two. Against 5.1.4 it fails at the renewal with the error above. `ORIGINAL_IMAGE` lets an older release write the first backup.
+- `docs/letsencrypt.md` replaces the known-issue workaround with what the backup holds and which parts of it are sensitive, what a replacement restores, how to check that renewal will work (`certbot renew --dry-run` does not: it uses a separate staging account), and what upgrading from 4.0.0–5.1.4 means. `docs/troubleshooting.md` covers a missing account and the two-account state; `docs/architecture.md` describes the step.
+- `js/package.json` and `js/package-lock.json` report `5.1.5`.
+
 ## [5.1.4] — 2026-12-02
 
 Security release. The image is rebuilt from the unchanged Dockerfile, so that its `apk upgrade --available` picks up the OpenSSL and BusyBox security builds Alpine 3.24 published on 2026-12-01. No application, configuration or Dockerfile change.

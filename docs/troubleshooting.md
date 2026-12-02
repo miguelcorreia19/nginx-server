@@ -321,6 +321,59 @@ Editing inside the container instead is not a workaround: a change written to a 
 
 The watches are registered on the `sites/` and custom-config **directories**. Replacing one of those directories — deleting and recreating it, or renaming a replacement over it — swaps the inode the watch was attached to, and the watch is not re-registered. `inotifywait` keeps running and logs nothing, so this fails quietly: files changed inside the new directory are simply never noticed until the container is restarted. Change files *inside* the mounted directories rather than replacing the directories.
 
+### Renewal fails because the ACME account is missing
+
+Certbot renews each certificate only with the ACME account named in its renewal config. If that account is not in `/etc/letsencrypt/accounts`, every renewal of the certificate fails, while the certificate itself is still served until it expires:
+
+```
+Failed to renew certificate main with error: Account at /etc/letsencrypt/accounts/acme-v02.api.letsencrypt.org/directory/<account-id> does not exist
+```
+
+With `CERTBOT_BACKUP` enabled, startup restores such an account from the backup by itself (see [What a replacement container restores](letsencrypt.md#what-a-replacement-container-restores)), so on a current image this only remains when the account could not be restored. Startup then says so and names the reason:
+
+```bash
+docker logs <container> 2>&1 | grep -E "ACME account|will fail"
+```
+
+```
+ERROR: ACME account <account-id> (<server>), used by main, is not available: … the backup has no copy at /home/letsencrypt/accounts/…
+ERROR:   main stays installed and served, but Certbot cannot renew it without this account. No replacement account is registered automatically …
+WARNING:   renewal: will fail — ACME account <account-id> is missing (see above)
+```
+
+- **`CERTBOT_BACKUP` is disabled** — enable it (with the backup volume mounted) and restart, if the backup holds the account.
+- **The backup copy is not usable** (incomplete, invalid, or a symbolic link) — nothing was changed. If you have another intact copy of that account directory, for example an older snapshot of the backup volume, put it back at the path the error names, with all three files, and restart.
+- **The account is gone** — the account key cannot be reconstructed from the certificate. Move the certificate to a new account by reissuing it into the same lineage. The command registers an account if this server has none, and `--agree-tos` is your explicit acceptance of the CA's terms. nginx keeps serving the current certificate meanwhile:
+
+  ```bash
+  docker exec <container> certbot certonly --cert-name <site> -d <name> [-d <name> ...] \
+      --webroot -w /var/www/certbot --force-renewal --agree-tos -m <email>     # add --staging for letsencrypt-staging sites
+  docker restart <container>                                                   # exports the new certificate and updates the backup
+  ```
+
+  If the command stops with *Please choose an account*, see the next entry.
+
+### New certificates fail with "Please choose an account"
+
+```
+Certificate creation failed for "<site>" …: Missing command line flag or config entry for this setting:
+Please choose an account
+```
+
+More than one ACME account is installed for that server, and Certbot cannot pick one without asking. Startup warns about this when it restores the accounts: `2 ACME accounts are now installed for <server>`. The usual cause is a container replaced under 4.0.0–5.1.4: it had no account, so it registered a second one when it issued a certificate. The backup then holds both, and each is restored because certificates still renew with it.
+
+Existing certificates are not affected — each renews with its own account. To issue new ones again, move every certificate to the account you keep, then deactivate the other:
+
+```bash
+docker exec <container> grep -H '^account' /etc/letsencrypt/renewal/*.conf       # which certificate uses which account
+docker exec <container> certbot certonly --cert-name <site> -d <name> [-d <name> ...] \
+    --webroot -w /var/www/certbot --force-renewal --account <account-to-keep>      # for each certificate on the other account
+docker exec <container> certbot unregister --account <other-account>               # deactivates it at the CA and removes it here
+docker restart <container>
+```
+
+The backup may still hold a copy of the deactivated account. It is not restored again, because no certificate uses it any more.
+
 ### Renewal not running
 
 - Check `docker exec <container> crontab -l` to confirm the cron job was registered.

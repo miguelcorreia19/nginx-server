@@ -185,9 +185,60 @@ Let's Encrypt imposes certificate-issuance rate limits. To avoid hitting them wh
 
 ## Certificate backup
 
-Enable `CERTBOT_BACKUP=true` to persist Let's Encrypt state to `CERTBOT_BACKUP_PATH` (default `/home/letsencrypt`) — mount that path as a named volume. A replacement container with an empty `/etc/letsencrypt` then loads its certificates from that backup instead of requesting new ones, which keeps you within Let's Encrypt's rate limits across container replacements.
+Enable `CERTBOT_BACKUP=true` to persist Let's Encrypt state to `CERTBOT_BACKUP_PATH` (default `/home/letsencrypt`) — mount that path as a named volume. A replacement container with an empty `/etc/letsencrypt` then loads its certificates — and the ACME account they renew with — from that backup instead of requesting new ones, which keeps you within Let's Encrypt's rate limits across container replacements and lets those certificates keep renewing.
 
-**Known issue:** the restore installs each certificate, but not the ACME account it was issued under, so in a replacement container the first renewal that falls due fails (*You must agree in order to register with the ACME server*), and so does every later renewal run. Until this is fixed, copy the account back once after replacing the container: `docker exec <container> cp -a /home/letsencrypt/accounts /etc/letsencrypt/` (with the default `CERTBOT_BACKUP_PATH`).
+### What is backed up
+
+The backup is a copy of Certbot's state under `/etc/letsencrypt`, written at startup and after every renewal run:
+
+| Path in the backup | Contents | Sensitive |
+|---|---|---|
+| `renewal/<id>.conf` | how each certificate renews, including the ACME `server` and the `account` it renews with | no |
+| `archive/<id>/`, `live/<id>/` | the certificates **and their private keys** | **yes** |
+| `accounts/<server>/<account-id>/` | your ACME accounts: `private_key.json` (the **account key**), `regr.json`, `meta.json` | **yes** |
+| `renewal-hooks/`, `renewal-backup/` | Certbot's hook directories, and the renewal configs saved before their [webroot migration](#acme-challenge-handling-webroot) | no |
+
+Treat the backup volume like the private keys it holds: keep it off shared or world-readable storage, and encrypt any off-host copy of it. Inside the image, `accounts/`, `archive/` and `live/` are mode `0700` and account keys `0400`, owned by root, in `/etc/letsencrypt` and in the backup alike.
+
+### What a replacement container restores
+
+1. **Certificates**, one at a time and validated first, as described below.
+2. **The ACME accounts those certificates renew with.** Certbot renews a certificate only with the account named in its renewal config (`account = …`); without it, renewal fails with *Account at /etc/letsencrypt/accounts/… does not exist*, however valid the certificate. On every start, each configured certificate that is installed gets that account back from the backup if it is missing. An account already present is never overwritten. The backup copy is only used if it is complete: all three files, valid content, no symbolic links. It is installed in one step with the modes above, so a failure leaves no partial account behind.
+
+Accounts that no installed certificate uses are **not** restored. Certbot cannot choose between several accounts of one ACME server non-interactively, so restoring an unused one could stop new certificates from being issued. A certificate that has to be requested anew — no usable backup, or its domains changed — uses the account already installed for that server. If none is installed, Certbot registers one, exactly as on a first start.
+
+Nothing registers a replacement account or accepts terms of service in place of a missing one. If a certificate's account cannot be restored, the certificate is still installed and served. Startup logs an error naming the account and adds `renewal: will fail` to that certificate's status line. See [troubleshooting](troubleshooting.md#renewal-fails-because-the-acme-account-is-missing).
+
+### Checking that renewal will work
+
+After replacing a container, check its startup log:
+
+```bash
+docker logs <container> 2>&1 | grep -E "ACME account|renewal: will fail|Automatic renewal will fail"
+```
+
+`ACME account <id> (<server>) restored from the Certbot backup — used by: <sites>` means the account was brought back. No matching line at all means every account was already in place. Any `ERROR` or `will fail` line names the account and what is wrong with it.
+
+To confirm that Certbot can use a certificate's account and that the CA still knows it (a read-only request):
+
+```bash
+docker exec <container> sed -n 's/^account = //p' /etc/letsencrypt/renewal/<site>.conf
+docker exec <container> certbot show_account --account <account-id>      # add --staging for letsencrypt-staging sites
+```
+
+`certbot renew --dry-run` does **not** check this. A dry run switches to Let's Encrypt's staging environment and registers a separate staging account if there is none, so it never uses the production account your certificates renew with. The definitive check is the next renewal that falls due: `docker exec <container> cat /var/log/certbot/certbot_renew.log`.
+
+### Upgrading from 4.0.0–5.1.4
+
+Containers replaced under 4.0.0 to 5.1.4 restored their certificates but not their ACME account, so every renewal there failed. The backup itself still holds the account, because the backup has always included `accounts/`. Upgrading means starting a new container on the same backup volume, which restores the account automatically. You no longer need to copy `accounts/` by hand.
+
+If such a container had already issued a new certificate (a new site, or a domain change), it registered a second account for it. Both accounts are restored, because each renews its own certificates. Startup then warns that new certificates cannot be requested from that server until one account remains — see [troubleshooting](troubleshooting.md#new-certificates-fail-with-please-choose-an-account).
+
+A certificate that expired while renewals were failing is not installed from the backup; it is requested again as on a first start.
+
+A backup that genuinely lacks the account — for example because someone removed `accounts/` from it — cannot be repaired from the certificate: the account key exists nowhere else. The certificate keeps being served until it expires. See [troubleshooting](troubleshooting.md#renewal-fails-because-the-acme-account-is-missing) for how to move it to a new account.
+
+### How certificates are restored, and how the backup is kept current
 
 Restoring is per certificate and validated first. For each site configured as `letsencrypt`/`letsencrypt-staging`, its backup copy is checked in a temporary directory — nothing live is touched — and installed only if Certbot can read it there *and* it matches that site's certificate name, its configured domains, its environment (production or staging), and is unexpired. The installed result is checked again before the operation completes. Specifically:
 

@@ -7,11 +7,48 @@ const { createCert, deleteCert, createConf } = require("./manage_certs.js");
 const { validateBackupLineage } = require("./validate_backup.js");
 const { restoreLineageFromBackup, recoverInterruptedRestores } = require("./restore_lineage.js");
 const { bootstrapLineageFromBackup, recoverInterruptedBootstraps } = require("./bootstrap_lineage.js");
+const { restoreLineageAccounts } = require("./restore_accounts.js");
 const { exists, localLineagePaths } = require("./lineage_files.js");
 const migrateRenewalConfigs = require("./migrate_renewal.js");
 
 const { createLogger } = require("../logger.js");
 const { log, warn, error, fatal } = createLogger("letsencrypt");
+
+// Report what restoreLineageAccounts() found, and return the certificates that
+// cannot be renewed because their account is not available (id -> reason), so
+// the status summary never presents them as healthy.
+const reportLineageAccounts = (result) => {
+  const unrenewable = new Map();
+
+  if (result.discardedStaging) log('Discarded an ACME account restore that was interrupted before it was installed');
+  if (result.stagingError) warn(`Could not discard an interrupted ACME account restore: ${result.stagingError}`);
+
+  for (const { account, server, ids, action, detail } of result.accounts) {
+    const names = ids.join(', ');
+    if (action === 'restored') {
+      log(`ACME account ${account} (${server}) restored from the Certbot backup — used by: ${names}`);
+      continue;
+    }
+    if (action !== 'missing' && action !== 'unusable') continue;
+
+    error(`ACME account ${account} (${server}), used by ${names}, is not available: ${detail}`);
+    error(`  ${names} ${ids.length > 1 ? 'stay' : 'stays'} installed and served, but Certbot cannot renew ${ids.length > 1 ? 'them' : 'it'} without this account. ` +
+      'No replacement account is registered automatically — see docs/troubleshooting.md, "Renewal fails because the ACME account is missing".');
+    for (const id of ids) unrenewable.set(id, `ACME account ${account} ${action === 'missing' ? 'is missing' : 'is not usable'}`);
+  }
+
+  for (const { id, detail } of result.unknown) {
+    warn(`Certificate ${id}: could not determine which ACME account it renews with (${detail}) — its renewal may fail`);
+  }
+
+  for (const { server, count } of result.ambiguous) {
+    warn(`${count} ACME accounts are now installed for ${server}. Each certificate renews with its own account, but Certbot cannot choose ` +
+      'between them for a new certificate, so requesting one from this server fails ("Please choose an account") — see docs/troubleshooting.md, ' +
+      '"New certificates fail with "Please choose an account"".');
+  }
+
+  return unrenewable;
+};
 
 module.exports = async () => {
   // The backup directory is deliberately NOT created here. This used to run an
@@ -515,6 +552,22 @@ module.exports = async () => {
       certificates = refreshed;
     }
 
+    // ACME accounts. Certbot renews each certificate with the account its
+    // renewal config names, and both recovery paths above install only the
+    // lineage — so until this step a replacement container served its restored
+    // certificates and could never renew them. Every installed, configured
+    // certificate is checked, not only the ones recovered in this startup, so a
+    // lineage recovered by an earlier release gets its account back as well.
+    //
+    // Placed before issuance on purpose: with its account restored, a
+    // certificate requested below reuses that account instead of registering a
+    // second one. Which accounts are restored, and why only those, is set out in
+    // restore_accounts.js. Never fatal: a certificate whose account cannot be
+    // restored is still served and reported.
+    const unrenewable = reportLineageAccounts(
+      restoreLineageAccounts(Object.keys(certs).filter((id) => certificates[id]))
+    );
+
     // Verified against Certbot 5.6 and 5.10: `certonly --cert-name <id>` on a
     // lineage whose renewal config cannot be read does not repair it. Certbot
     // cannot construct the existing lineage, so it takes the new-certificate
@@ -549,8 +602,11 @@ module.exports = async () => {
 
           const created = await createCert(id);
 
-          if (created) log(`Certificate ${id} created`);
-          else error(`Certificate ${id} creation failed`);
+          if (created) {
+            log(`Certificate ${id} created`);
+            // A new lineage renews with the account it was just issued under.
+            unrenewable.delete(id);
+          } else error(`Certificate ${id} creation failed`);
 
         }
       } else { // not exists
@@ -647,6 +703,7 @@ module.exports = async () => {
         const { cert_domains, status } = final_certificates[id];
         log(`- ${id}: ${status}`);
         log(`  domains: ${cert_domains.join(', ')}`);
+        if (unrenewable.has(id)) warn(`  renewal: will fail — ${unrenewable.get(id)} (see above)`);
       }
     }
 
@@ -727,6 +784,10 @@ module.exports = async () => {
       await configFiles(id, status, certs[id].http_redirect, cert_domains);
     }
 
+    const unrenewableServed = [...unrenewable.keys()].filter((id) => final_certificates[id]);
+    if (unrenewableServed.length > 0) {
+      warn(`Automatic renewal will fail for: ${unrenewableServed.join(', ')} — their ACME account is not available (see above)`);
+    }
     log("Let's Encrypt startup completed");
   } catch (err) {
     fatal("setup failed —", err);
