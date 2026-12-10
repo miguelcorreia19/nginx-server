@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+## [5.1.7] — 2026-12-10
+
+Security release. nginx moves to 1.31.11 for six advisories published on 2026-12-09, and the rebuild picks up Alpine's `sqlite-libs` and `python3` security builds. No application, configuration or Dockerfile change beyond the base-image tag.
+
+### Security
+
+- **nginx `1.31.10` → `1.31.11`** (base image `nginx:1.31.11-alpine3.24`), fixing six advisories nginx.org published on 2026-12-09, each vulnerable through 1.31.10 and fixed in 1.31.11 and 1.30.9. nginx.org no longer rates advisories, so all six are reported as UNKNOWN; each fails the scan policy because it names a fixed release. The published 5.1.6 image is subject to all six.
+  - **CVE-2026-137663** — *Use-after-free when discarding request body* (vulnerable 0.8.21–1.31.10).
+  - **CVE-2026-141128** — *Segmentation fault in TLS 1.3 keepalive connections* (vulnerable 1.13.0–1.31.10).
+  - **CVE-2026-141132** — *Buffer overflow when using `underscores_in_headers`* (vulnerable 1.23.0–1.31.10).
+  - **CVE-2026-141133** — *Memory disclosure via `$document_root`* (vulnerable 0.7.44–1.31.10).
+  - **CVE-2026-141135** — *Use-after-free in HTTP/3 with OCSP* (vulnerable 1.25.0–1.31.10).
+  - **CVE-2026-141138** — *Buffer overflow in `ngx_http_mp4_module`* (vulnerable 1.21.4–1.31.10).
+
+  Two of these are reached by the configurations this image generates. CVE-2026-137663 is on the request-body discard path, which runs whenever nginx answers a request that carried a body without proxying it — the built-in port-80→HTTPS redirect does exactly this for a POST. CVE-2026-141128 is on TLS 1.3 keepalive connections, which every HTTPS site keeps alive. The other four need configuration this image does not generate: `underscores_in_headers on;` (CVE-2026-141132), an exposed `$document_root` (CVE-2026-141133), HTTP/3 with OCSP stapling (CVE-2026-141135), and the mp4 module serving a crafted file (CVE-2026-141138) — though a site file or config override could enable them. The new base keeps the same nginx build options and modules (HTTP/2, HTTP/3, SSL, realip, stream SSL/preread) and OpenSSL 3.5.10.
+- **`sqlite-libs` `3.53.4-r0` → `3.54.1-r0`** (picked up by `apk upgrade --available`), fixing three HIGH findings — **CVE-2026-119373**, **CVE-2026-119374** and **CVE-2026-119379** — plus CVE-2026-119371, CVE-2026-119372, CVE-2026-119375, CVE-2026-119376, CVE-2026-119378 and CVE-2026-119591 (MEDIUM) and CVE-2026-119377 (LOW). The published 5.1.6 image fails the scan policy on the three HIGH findings.
+- **`python3` `3.14.10-r2` → `3.14.11-r0`** (with its `pyc`, `python3-pyc`, `python3-pycache-pyc0` and `python3-ndbm` subpackages, via `apk upgrade --available`), fixing **CVE-2026-115791** (HIGH) plus CVE-2026-16052, CVE-2026-107784, CVE-2026-116566, CVE-2026-119170 and CVE-2026-124249 (MEDIUM) and CVE-2026-115559 (LOW). CVE-2026-115791 entered Trivy's vulnerability database after the 5.1.6 daily scan this release answers (run #24, database of 2026-12-09), so it is not among that run's nine violations; the pre-release scan here, on the database of 2026-12-10, reports it as a fourth HIGH policy violation of the published image. python3 is in the image because Certbot and Fail2ban depend on it.
+- **Residual findings are not resolved by this release.** The same five HIGH findings as in 5.1.6 remain: CVE-2026-69247, CVE-2026-69249 and GHSA-537c-gmf6-5ccf (`py3-cryptography-47.0.0-r0`), and CVE-2026-97687 and CVE-2026-97689 (`py3-urllib3-2.7.0-r0`). So do three MEDIUM and one LOW in the same two packages, and nginx.org's unfixed CVE-2009-4487 (unrated, reported as UNKNOWN). Alpine 3.24 still publishes no fixed build of either Python package. Their triage is unchanged: [docs/architecture.md → Known scanner findings](docs/architecture.md#known-scanner-findings-in-the-released-image). Scanned before publication on both architectures with Trivy 0.76.2 and the vulnerability database of 2026-12-10 07:07 UTC: no CRITICAL finding, all 36 Python distributions analysed, and within the scan policy.
+
+### nginx-server image
+
+- **No functional change.** The base moves to `nginx:1.31.11-alpine3.24`; Certbot stays at `5.10.0-r0` (on `py3-acme` 5.6.0-r0), Node.js at 24.22.3, OpenSSL at 3.5.10-r0 and BusyBox at 1.37.0-r32. The image still has 148 Alpine packages on both architectures; compared with 5.1.6 only nginx and its five modules (`1.31.10-r1` → `1.31.11-r1`), the five `python3` packages (`3.14.10` → `3.14.11-r0`), `sqlite-libs` (`3.53.4-r0` → `3.54.1-r0`), and incidentally `libffi` (`3.8.2-r0` → `3.8.3-r0`) and `xz-libs` (`5.8.4-r0` → `5.8.5-r0`) differ. nginx reports "built with OpenSSL 3.5.9 … (running with OpenSSL 3.5.10)". Verified on `linux/amd64` and `linux/arm64`: HTTP/1.1 and HTTP/2 over TLS, TLS 1.2 and 1.3 (TLS 1.1 refused), keepalive over TLS 1.3, reverse proxying to a dynamically resolved upstream, the port-80→HTTPS redirect discarding a POST body, request bodies proxied over TLS, and the healthcheck all behave as before. Against a Pebble test CA, Let's Encrypt mode issued at startup, renewed through `certbot_renew.sh` with an nginx reload, and restored its certificates and ACME accounts after a container replacement.
+
+### Internal
+
+- The vulnerability policy and the security workflow are unchanged. The failing daily scan of 5.1.6 (run #24) was a correct policy violation — three Alpine HIGH fixes available and six nginx advisories with a fixed release — not a scanner or parser fault.
+- `js/package.json` and `js/package-lock.json` report `5.1.7`.
+
 ## [5.1.6] — 2026-12-02
 
 Bug-fix release. Where an ACME server has several accounts — which 5.1.5 legitimately restores — new Let's Encrypt certificates can be requested again, with an account chosen explicitly. Renewals and existing certificates are unchanged.
