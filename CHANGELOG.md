@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [5.1.8] — 2026-12-12
+
+Security release. The image is rebuilt from the unchanged Dockerfile, so that its unversioned `apk add nodejs` picks up the Node.js security build Alpine 3.24 now publishes. No application, configuration or Dockerfile change.
+
+### Security
+
+- **`nodejs` `24.22.3-r0` → `24.24.0-r0`** (Alpine 3.24 `main`, both architectures). This is what failed the daily security scan of 5.1.7 (run #26, vulnerability database of 2026-12-11) on `linux/amd64` and `linux/arm64`: four HIGH findings with a fix — **CVE-2026-143941** (*denial of service via use-after-free in HTTP/2 stream resets*), **CVE-2026-143942** (*user impersonation via incomplete TLS renegotiation certificate validation*), **CVE-2026-143943** (*server impersonation via improper IPv6 TLS hostname verification*) and **CVE-2026-143948** (*denial of service via unhandled passphrase prompt during PEM public key parsing*). The update also fixes CVE-2026-143884, CVE-2026-143936, CVE-2026-143937, CVE-2026-143938, CVE-2026-143940, CVE-2026-143947, CVE-2026-143949, CVE-2026-144275, CVE-2026-144276, CVE-2026-144277 and CVE-2026-144283 (MEDIUM). Run #26 also listed CVE-2026-123873 (LOW) against `nodejs`; the vulnerability database of 2026-12-12 no longer reports it for 24.22.3-r0.
+
+  None of the four HIGH findings is reachable in the shipped image. Node.js only runs the one-shot `entrypoint.js` configuration step and the mode handlers it calls (renewal, backup); it exits before nginx starts serving and never listens on a port. The runtime JavaScript, and its only runtime dependency `luxon`, import none of `http`, `https`, `http2`, `tls`, `net` or `crypto`, and parse no PEM keys: certificates and keys are only copied as files. The fix is taken because the scan policy requires every available fix, not because of exposure.
+- **Residual findings are not resolved by this release.** The same five HIGH findings as in 5.1.7 remain: CVE-2026-69247, CVE-2026-69249 and GHSA-537c-gmf6-5ccf (`py3-cryptography-47.0.0-r0`), and CVE-2026-97687 and CVE-2026-97689 (`py3-urllib3-2.7.0-r0`). So do three MEDIUM and one LOW in the Python packages, and nginx.org's unfixed CVE-2009-4487 (unrated, reported as UNKNOWN). Alpine 3.24 still publishes no fixed build of either Python package. Their triage is unchanged: [docs/architecture.md → Known scanner findings](docs/architecture.md#known-scanner-findings-in-the-released-image). No nginx.org advisory applies to nginx 1.31.11. Scanned before publication on both architectures with Trivy 0.76.2 and the vulnerability database of 2026-12-12 13:08 UTC: no CRITICAL finding, all 36 Python distributions analysed, and within the scan policy.
+
+### nginx-server image
+
+- **No functional change.** The base is still `nginx:1.31.11-alpine3.24`, and nginx 1.31.11-r1, Alpine 3.24.4, Certbot `5.10.0-r0` (on `py3-acme` 5.6.0-r0), OpenSSL 3.5.10-r0, BusyBox 1.37.0-r32, `sqlite-libs` 3.54.1-r0 and Python 3.14.11-r0 are unchanged. Of the image's 148 Alpine packages, only `nodejs` and, incidentally, `apk-tools` and `libapk` (`3.0.11-r0` → `3.0.12-r0`) differ from 5.1.7 on either architecture. `node --version` reports `v24.24.0`.
+
+### Internal
+
+- The vulnerability policy and the security workflow are unchanged. The failing daily scan of 5.1.7 (run #26) was a correct policy violation (an Alpine fix available), not a scanner or parser fault.
+- `js/package.json` and `js/package-lock.json` report `5.1.8`.
+
 ## [5.1.7] — 2026-12-10
 
 Security release. nginx moves to 1.31.11 for six advisories published on 2026-12-09, and the rebuild picks up Alpine's `sqlite-libs` and `python3` security builds. No application, configuration or Dockerfile change beyond the base-image tag.
