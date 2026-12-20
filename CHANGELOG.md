@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [5.1.9] — 2026-12-20
+
+Security release. The image is rebuilt from the unchanged Dockerfile, so that its `apk upgrade --available` picks up the BusyBox and SQLite security builds Alpine 3.24 now publishes for both architectures. No application, configuration or Dockerfile change.
+
+### Security
+
+- **BusyBox `1.37.0-r32` → `1.37.0-r35`** (`busybox`, `busybox-binsh`, `ssl_client`). This is what failed the daily security scan of 5.1.8 from 2026-12-17 (run #33) on `linux/amd64` and `linux/arm64`: **CVE-2026-38754** (HIGH), *heap overflow in ash's `ifsbreakup()`*, fixed in `r33`. Against the vulnerability database of 2026-12-20, 5.1.8 also fails on **CVE-2026-124747** (HIGH), *heap buffer overflow in `wget` FTP resume*, fixed in `r35`. The update also fixes CVE-2026-38753 (MEDIUM, use-after-free in awk's `awk_sub()`), CVE-2026-38755 (MEDIUM, heap overflow in ash's `evalcommand()`) and CVE-2025-60876 (LOW, header injection through the `wget` request target). Alpine records each fix against the whole `busybox` source package, so all three subpackages are reported. Alpine published the fixed builds for x86_64 on 2026-12-16 but for aarch64 only on 2026-12-20, so this release waited for both.
+
+  None of these is reachable in the shipped configuration. Every script the image runs — `entrypoint.sh`, `reload.sh`, `certbot_renew.sh`, `fail2ban.sh` and `healthcheck.sh` — is executed by GNU bash, not BusyBox ash. ash (`/bin/sh`) only runs three fixed command strings from the Node layer (`certbot certificates`, the `crontab` update and `crond`) and the cron entry, whose only variable part is a `CERTBOT_RENEW_CRONJOB` schedule that is validated first; none of these carries data from outside the container. When Fail2ban is enabled it also runs its ban and unban actions through `/bin/sh`; the only client-derived value in them is the offending IP address, which Fail2ban has already parsed as an address. The image's only awk call (`healthcheck.sh`) is a fixed program reading `/proc/<pid>/status` and does not use `sub`/`gsub`. Nothing in the image calls `wget`.
+- **`sqlite-libs` `3.54.1-r0` → `3.54.1-r1`**, fixing **CVE-2026-119586** (HIGH), *arbitrary command execution via the `.recover` command*, the other HIGH finding of run #33. `.recover` belongs to the `sqlite3` command-line shell, which the image does not install; `sqlite-libs` is present only as a library for `python3` and `nodejs`, so the vulnerable code is not in the image's reach.
+- **Residual findings are not resolved by this release.** The same five HIGH findings as in 5.1.8 remain: CVE-2026-69247, CVE-2026-69249 and GHSA-537c-gmf6-5ccf (`py3-cryptography-47.0.0-r0`), and CVE-2026-97687 and CVE-2026-97689 (`py3-urllib3-2.7.0-r0`). So do three MEDIUM and one LOW in the Python packages, and nginx.org's unfixed CVE-2009-4487 (unrated, reported as UNKNOWN). Alpine 3.24 still publishes no fixed build of either Python package. Their triage is unchanged: [docs/architecture.md → Known scanner findings](docs/architecture.md#known-scanner-findings-in-the-released-image). No nginx.org advisory applies to nginx 1.31.11. Scanned before publication on both architectures with Trivy 0.76.2 and the vulnerability database of 2026-12-20 13:09 UTC: no CRITICAL finding, all 36 Python distributions analysed, and within the scan policy.
+
+### nginx-server image
+
+- **No functional change.** The base is still `nginx:1.31.11-alpine3.24`, and nginx 1.31.11-r1, Alpine 3.24.4, Certbot `5.10.0-r0` (on `py3-acme` 5.6.0-r0), Node.js 24.24.0-r0, OpenSSL 3.5.10-r0 and Python 3.14.11-r0 are unchanged. Of the image's 148 Alpine packages, only the four above and, incidentally, `apk-tools` and `libapk` (`3.0.12-r0` → `3.0.13-r0`) differ from 5.1.8 on either architecture.
+
+### Internal
+
+- The vulnerability policy and the security workflow are unchanged. The failing daily scans of 5.1.8 were correct policy violations (Alpine fixes available), not a scanner or parser fault.
+- `js/package.json` and `js/package-lock.json` report `5.1.9`.
+
 ## [5.1.8] — 2026-12-12
 
 Security release. The image is rebuilt from the unchanged Dockerfile, so that its unversioned `apk add nodejs` picks up the Node.js security build Alpine 3.24 now publishes. No application, configuration or Dockerfile change.
