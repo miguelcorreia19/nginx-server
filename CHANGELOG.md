@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Internal
+
+- New workflow `.github/workflows/dockerhub-description.yml` publishes `README.md` as the Docker Hub description on every release tag, on README changes to `main`, and by hand, with relative links rewritten to `https://github.com/miguelcorreia19/nginx-server/tree/main/…`. It needs a `DOCKERHUB_TOKEN` repository secret; see CONTRIBUTING.md → Docker Hub description.
+
 ## [5.1.9] — 2026-12-20
 
 Security release. The image is rebuilt from the unchanged Dockerfile, so that its `apk upgrade --available` picks up the BusyBox and SQLite security builds Alpine 3.24 now publishes for both architectures. No application, configuration or Dockerfile change.

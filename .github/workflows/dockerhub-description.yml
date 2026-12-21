@@ -1,0 +1,66 @@
+name: Docker Hub description
+
+# Publishes README.md as the full description of the Docker Hub repository
+# miguelcorreia19/nginx-server, so the page people pull :latest from matches
+# the repository. It runs when a release tag is pushed (the same moment :latest
+# moves), when README.md changes on main, and by hand. Whatever started it,
+# it always publishes main's README, with relative links rewritten to
+# https://github.com/miguelcorreia19/nginx-server/tree/main/... by
+# .github/scripts/dockerhub-readme.js. The short description on Docker Hub is
+# left as it is. It never builds, tags or pushes an image.
+#
+# Needs the repository secret DOCKERHUB_TOKEN: a Docker Hub Personal Access
+# Token of miguelcorreia19 with Read, Write & Delete scope (Docker Hub requires
+# that scope to edit a repository description). See CONTRIBUTING.md -> Docker
+# Hub description.
+
+on:
+  push:
+    branches: [main]
+    # Path filters apply to the branch push only; GitHub does not evaluate
+    # them for tag pushes, so every release tag runs the job.
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+    paths:
+      - README.md
+      - .github/scripts/dockerhub-readme.js
+      - .github/workflows/dockerhub-description.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockerhub-description
+  cancel-in-progress: false
+
+jobs:
+  description:
+    name: Update the Docker Hub description
+    # Forks have neither the secret nor the Docker Hub repository.
+    if: github.repository == 'miguelcorreia19/nginx-server'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+
+      - name: Make README links absolute
+        run: node .github/scripts/dockerhub-readme.js README.md "$RUNNER_TEMP/dockerhub-readme.md"
+
+      # URL completion stays off: the previous step already made every link
+      # absolute, and the action would link to the triggering tag, not main.
+      # The input is left out rather than set to false, because v5.0.0 reads
+      # it with Boolean(), which takes the string 'false' as true. There is no
+      # short-description input either, so Docker Hub keeps the current one.
+      - uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        with:
+          username: miguelcorreia19
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: miguelcorreia19/nginx-server
+          readme-filepath: ${{ runner.temp }}/dockerhub-readme.md
