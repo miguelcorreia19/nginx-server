@@ -2,7 +2,7 @@
 # undefined range of nginx/Alpine/Certbot versions:
 #   nginx    1.31.11
 #   Alpine   3.24
-#   certbot  5.10.0-r0
+#   certbot  5.12.1-r0
 #
 # What that does and does not promise. Two things move independently here. The
 # base reference is a mutable tag rather than a digest, so a rebuild may start
@@ -15,7 +15,7 @@
 # bit-for-bit reproducible — a rebuild is a new image to validate, not a copy of
 # the last one.
 #
-# certbot=5.10.0-r0 is the one exact pin that is load-bearing for the
+# certbot=5.12.1-r0 is the one exact pin that is load-bearing for the
 # application rather than for tidiness: js/letsencrypt/utils.js parses
 # `certbot certificates` output, and Certbot (since 5.6) labels a certificate's
 # domain list `Identifiers:`; js/letsencrypt/certbot_account.py calls Certbot's
@@ -82,7 +82,7 @@ ENV CUSTOM_NGINX_CONFIG_FILES_PATH=/home/nginx/configs
 #   python3   — pulled in transitively by certbot/fail2ban; no need to list explicitly
 RUN apk upgrade --no-cache --available \
     && apk add --no-cache \
-        certbot=5.10.0-r0 \
+        certbot=5.12.1-r0 \
         openssl \
         nodejs \
         inotify-tools \

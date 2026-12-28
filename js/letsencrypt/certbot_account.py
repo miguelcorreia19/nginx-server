@@ -22,7 +22,7 @@ The server is derived by Certbot's own argument parser, with the arguments
 `certonly` will receive. That parser is the only complete answer: it applies
 `--staging`, and the `server` setting of /etc/letsencrypt/cli.ini and
 $XDG_CONFIG_HOME/letsencrypt/cli.ini, with Certbot's own precedence and
-conflict rules. Verified against the pinned Certbot 5.10.0, where parsing has
+conflict rules. Verified against the pinned Certbot 5.12.1, where parsing has
 no side effects. Accounts are loaded with Certbot's own account storage, the
 same code `certonly --account <id>` uses, one directory at a time.
 

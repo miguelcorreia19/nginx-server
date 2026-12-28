@@ -6,7 +6,7 @@
 //
 // Why this exists. `certbot certonly` picks the account itself when it is not
 // given one, and with two or more accounts for the same ACME server it cannot:
-// verified against the pinned Certbot 5.10.0, a non-interactive run stops with
+// verified against the pinned Certbot 5.12.1, a non-interactive run stops with
 // "Please choose an account" before contacting the CA. Several accounts for one
 // server are legitimate state — 5.1.5 restores every account an installed
 // certificate renews with, and a container replaced under 4.0.0–5.1.4 that then

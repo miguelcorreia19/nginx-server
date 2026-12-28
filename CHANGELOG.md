@@ -2,9 +2,29 @@
 
 ## [Unreleased]
 
+## [5.1.10] — 2026-12-28
+
+Maintenance release. Certbot moves to 5.12.1-r0 because Alpine 3.24 no longer publishes the 5.10.0-r0 build the image pinned, so the image could no longer be built. New and renewed Let's Encrypt certificates now get a P-384 key instead of P-256, which is Certbot's new default.
+
+### Changed
+
+- **Certbot `5.10.0-r0` → `5.12.1-r0`.** Alpine 3.24 replaced the 5.10.0 build on 2026-12-23 (aports `ad30fb7d`), so the pin stopped resolving and the weekly fresh rebuild of 2026-12-28 failed on both architectures at the build step. The published 5.1.9 image was not affected and still passes the daily scan. Alpine kept `py3-acme` at 5.6.0-r0 and `py3-josepy` at 2.2.0-r0, although Certbot 5.12.1 declares `acme>=5.12.1` and `josepy>=2.4.0`, so the combination was verified rather than assumed, on `linux/amd64` and `linux/arm64`:
+  - every `acme` and `josepy` name Certbot 5.12.1 uses exists in the installed versions, and Certbot's bundled test suite passes against them (1246 passed, 26 skipped);
+  - against a Pebble test CA, the image issued and renewed certificates (through `certbot_renew.sh`), restored them and their ACME accounts after container replacement, chose the right account among several, and reissued a certificate whose domains changed;
+  - the same test passes with the first containers running 5.1.9: 5.1.10 restores the certificates, accounts and backup they wrote, and renews them.
+- **New certificates use an ECDSA P-384 key (`secp384r1`).** Certbot 5.11 changed its default curve from P-256, and this image does not set one. Existing P-256 certificates are kept and served as they are; each moves to P-384 at its next normal renewal, with no action needed. The generated TLS configuration needs no change: P-384 certificates were served over TLS 1.2 and TLS 1.3. This matters only to clients that do not support P-384, and to anything that pins the certificate's public key, although a renewal already replaced the key before this release.
+- `apk-tools` and `libapk` `3.0.13-r0` → `3.0.15-r0`. These and `certbot`/`certbot-pyc` are the only differences from 5.1.9 among the image's 148 Alpine packages, on either architecture. nginx 1.31.11, Alpine 3.24.4, Node.js 24.24.0-r0, OpenSSL 3.5.10-r0 and Python 3.14.11-r0 are unchanged.
+
+### Security
+
+- **No finding is added or resolved.** The scan reports the same findings as for 5.1.9: five HIGH (CVE-2026-69247, CVE-2026-69249 and GHSA-537c-gmf6-5ccf in `py3-cryptography-47.0.0-r0`; CVE-2026-97687 and CVE-2026-97689 in `py3-urllib3-2.7.0-r0`), three MEDIUM and one LOW in the Python packages, and nginx.org's unfixed CVE-2009-4487. Alpine 3.24 still publishes no fixed build of these packages. Their triage is unchanged: [docs/architecture.md → Known scanner findings](docs/architecture.md#known-scanner-findings-in-the-released-image). Scanned before publication on both architectures with Trivy 0.76.2 and the vulnerability database of 2026-12-28 13:15 UTC: no CRITICAL finding, all 36 Python distributions analysed, and within the scan policy.
+- **Two josepy advisories that the scan does not report yet.** Certbot 5.12 asks for josepy 2.4.0 because of [GHSA-9vrr-mv4r-2xhg](https://github.com/certbot/josepy/security/advisories/GHSA-9vrr-mv4r-2xhg) (CPU exhaustion when parsing a key with private values) and [GHSA-8x3q-h44v-5jrc](https://github.com/certbot/josepy/security/advisories/GHSA-8x3q-h44v-5jrc) (a JWS without signatures verifies), both rated high. Alpine 3.24 ships 2.2.0-r0, which is affected, in this release as in 5.1.9. Upstream says ACME clients such as Certbot are unlikely to be affected by the first and are unaffected by the second: Certbot only signs its own requests, and only parses messages from the ACME server it is configured to use.
+
 ### Internal
 
+- `js/letsencrypt/utils.js` and `js/letsencrypt/certbot_account.py` needed no code change. `certbot certificates` now prints the key's strength (`Key Type: ECDSA (P-384)`), a line the parser does not read; `js/tests/letsencrypt-utils.test.js` parses a listing transcribed from Certbot 5.12.1.
 - New workflow `.github/workflows/dockerhub-description.yml` publishes `README.md` as the Docker Hub description on every release tag, on README changes to `main`, and by hand, with relative links rewritten to `https://github.com/miguelcorreia19/nginx-server/tree/main/…`. It needs a `DOCKERHUB_TOKEN` repository secret; see CONTRIBUTING.md → Docker Hub description.
+- `js/package.json` and `js/package-lock.json` report `5.1.10`.
 
 ## [5.1.9] — 2026-12-20
 

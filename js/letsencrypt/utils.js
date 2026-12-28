@@ -31,7 +31,9 @@ exports.certbotBackupEnabled = certbotBackupEnabled = (value = process.env.CERTB
 // than growing a second reading of the same format.
 //
 // The image pins one Certbot package (see Dockerfile), so there is exactly one
-// supported output format, unchanged from 5.6.0 to the pinned 5.10.0. Certbot
+// supported output format. In every field read here it is unchanged from 5.6.0
+// to the pinned 5.12.1; since 5.12 the "Key Type:" line, which is not read, also
+// shows the key's strength ("ECDSA (P-384)"). Certbot
 // labels a certificate's domain list "Identifiers:" since 5.6; older releases
 // called the same field "Domains:", which is deliberately not accepted. Output
 // this parser does not recognise fails loudly rather than being guessed at.

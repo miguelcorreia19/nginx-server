@@ -98,7 +98,8 @@ describe('parseCerts — discovery is pure', () => {
 //
 // The image pins one Certbot package (see Dockerfile), so there is exactly one
 // supported `certbot certificates` output format and these exercise the real
-// parseCerts() against it. Certbot 5.10.0 prints it exactly as 5.6.0 did.
+// parseCerts() against it. The fields it reads are the same from 5.6.0 to the
+// pinned 5.12.1.
 //
 // They exist because the parser previously went untested against reality:
 // every handler test mocks parseCerts() and hands the handler a ready-made
@@ -154,36 +155,45 @@ describe('parseCerts — Certbot 5.6 "Identifiers:" output', () => {
   });
 });
 
-// Verbatim stdout of `certbot certificates` under the pinned Certbot 5.10.0 in
-// this image (a Pebble-issued ECDSA lineage whose domains were just changed).
-const CERTBOT_5_10_OUTPUT = `
+// Verbatim stdout of `certbot certificates` under the pinned Certbot 5.12.1 in
+// this image (Pebble-issued ECDSA lineages). Since 5.12 the "Key Type:" line
+// also shows the key's strength, in parentheses; nothing else changed from
+// 5.10.0. The parser reads the expiry up to the next "(", so a parenthesis
+// earlier in the block must not end up in any field.
+const CERTBOT_5_12_OUTPUT = `
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 Found the following certs:
-  Certificate Name: main
-    Serial Number: 25201bc7a85dfadc
-    Key Type: ECDSA
-    Identifiers: main.example.com www.main.example.com api.main.example.com
-    Expiry Date: 2026-12-01 01:31:25+00:00 (VALID: 0 hour(s))
-    Certificate Path: /etc/letsencrypt/live/main/fullchain.pem
-    Private Key Path: /etc/letsencrypt/live/main/privkey.pem
+  Certificate Name: api
+    Serial Number: 87282fd55b5a05b
+    Key Type: ECDSA (P-384)
+    Identifiers: api.example.test
+    Expiry Date: 2026-12-28 18:10:34+00:00 (VALID: 0 hour(s))
+    Certificate Path: /etc/letsencrypt/live/api/fullchain.pem
+    Private Key Path: /etc/letsencrypt/live/api/privkey.pem
+  Certificate Name: legacy
+    Serial Number: 6fe43b792c2535a8
+    Key Type: ECDSA (P-384)
+    Identifiers: legacy.example.test
+    Expiry Date: 2026-12-28 18:10:41+00:00 (VALID: 0 hour(s))
+    Certificate Path: /etc/letsencrypt/live/legacy/fullchain.pem
+    Private Key Path: /etc/letsencrypt/live/legacy/privkey.pem
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 `;
 
-describe('parseCerts — Certbot 5.10.0 output', () => {
-  it('parses a listing transcribed from the pinned Certbot 5.10.0', async () => {
-    command.mockResolvedValueOnce(CERTBOT_5_10_OUTPUT);
+describe('parseCerts — Certbot 5.12.1 output', () => {
+  it('parses a listing transcribed from the pinned Certbot 5.12.1', async () => {
+    command.mockResolvedValueOnce(CERTBOT_5_12_OUTPUT);
 
     const result = await parseCerts();
 
-    expect(result).toEqual({
-      main: {
-        cert_path: '/etc/letsencrypt/live/main/fullchain.pem',
-        cert_key_path: '/etc/letsencrypt/live/main/privkey.pem',
-        cert_domains: ['main.example.com', 'www.main.example.com', 'api.main.example.com'],
-        status: 'valid',
-        validity: 'mock-validity',
-      },
+    const lineage = (id) => ({
+      cert_path: `/etc/letsencrypt/live/${id}/fullchain.pem`,
+      cert_key_path: `/etc/letsencrypt/live/${id}/privkey.pem`,
+      cert_domains: [`${id}.example.test`],
+      status: 'valid',
+      validity: 'mock-validity',
     });
+    expect(result).toEqual({ api: lineage('api'), legacy: lineage('legacy') });
   });
 });
 

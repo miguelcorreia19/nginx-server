@@ -224,7 +224,7 @@ describe('Dockerfile — runtime version contract', () => {
   });
 
   it('pins certbot to the exact Alpine package revision the parser targets', () => {
-    expect(runtimeNoComments).toMatch(/\bcertbot=5\.10\.0-r0\b/);
+    expect(runtimeNoComments).toMatch(/\bcertbot=5\.12\.1-r0\b/);
   });
 
   it('does not install certbot unpinned', () => {
