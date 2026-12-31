@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [5.1.11] — 2026-12-31
+
+Security release. The image is rebuilt from the unchanged Dockerfile, so that its `apk upgrade --available` picks up the SQLite and musl security builds Alpine 3.24 now publishes for both architectures. No application, configuration or Dockerfile change.
+
+### Security
+
+- **`sqlite-libs` `3.54.1-r1` → `3.54.1-r2`**, fixing **CVE-2026-154739** (HIGH, *heap buffer overflow in FTS5 NEAR queries*) and **CVE-2026-154740** (HIGH, *heap buffer overflow in FTS5 `fts5MergePrefixLists()`*). These are what failed the daily security scan of 5.1.10 on 2026-12-31 (run #49) on `linux/amd64` and `linux/arm64`. Exploiting either needs an attacker who can run SQL against an FTS5 table or supply a crafted database file. Nothing in the shipped configuration allows that: the image has no `sqlite3` command-line shell, and the library is there only for `python3` and `nodejs`. Neither nginx-server's own code nor Certbot opens an SQLite database. Fail2ban, when enabled, keeps its ban history in one, but it creates that file itself, uses ordinary tables only (no FTS5), and passes client-derived values as bound parameters. The fix is taken because the scan policy requires every available fix.
+- **`musl` and `musl-utils` `1.2.6-r3` → `1.2.6-r5`**, two security patches Alpine added to its C library on 2026-12-30; the scan did not report them. One completes the fix for CVE-2026-107891 (a missed integer overflow check when compiling a regular expression). The other, OVE-20261229-0001, makes `getifaddrs()`/`if_nameindex()` ignore netlink messages that do not come from the kernel, which a process with `CAP_NET_ADMIN` could otherwise forge.
+- **Residual findings are not resolved by this release.** The same five HIGH findings as in 5.1.10 remain: CVE-2026-69247, CVE-2026-69249 and GHSA-537c-gmf6-5ccf (`py3-cryptography-47.0.0-r0`), and CVE-2026-97687 and CVE-2026-97689 (`py3-urllib3-2.7.0-r0`). So do three MEDIUM and one LOW in the Python packages, and nginx.org's unfixed CVE-2009-4487. Their triage is unchanged: [docs/architecture.md → Known scanner findings](docs/architecture.md#known-scanner-findings-in-the-released-image). Scanned before publication on both architectures with Trivy 0.76.2 and the vulnerability database of 2026-12-31 07:08 UTC: no CRITICAL finding, all 36 Python distributions analysed, and within the scan policy.
+
+### nginx-server image
+
+- **No functional change.** Of the image's 148 Alpine packages, only the three above differ from 5.1.10 on either architecture. nginx 1.31.11, Alpine 3.24.4, Certbot `5.12.1-r0` (on `py3-acme` 5.6.0-r0), Node.js 24.24.0-r0, OpenSSL 3.5.10-r0 and Python 3.14.11-r0 are unchanged.
+
+### Internal
+
+- `js/package.json` and `js/package-lock.json` report `5.1.11`.
+
 ## [5.1.10] — 2026-12-28
 
 Maintenance release. Certbot moves to 5.12.1-r0 because Alpine 3.24 no longer publishes the 5.10.0-r0 build the image pinned, so the image could no longer be built. New and renewed Let's Encrypt certificates now get a P-384 key instead of P-256, which is Certbot's new default.
